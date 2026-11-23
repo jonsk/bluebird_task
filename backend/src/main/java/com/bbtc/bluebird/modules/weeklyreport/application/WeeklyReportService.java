@@ -31,6 +31,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
@@ -205,6 +206,8 @@ public class WeeklyReportService {
         report.setContentHtml(req.contentHtml());
         report.setStatus("DONE");
         report.setUpdatedBy(me);
+        // 同 NoteCommandService：实体从库里读出时 updatedAt 已有旧值，strictUpdateFill 不会覆盖。
+        report.setUpdatedAt(Instant.now());
         reportMapper.updateById(report);
         return toVO(reportMapper.selectById(id));
     }

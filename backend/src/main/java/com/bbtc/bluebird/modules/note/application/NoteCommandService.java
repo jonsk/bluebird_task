@@ -175,6 +175,10 @@ public class NoteCommandService {
         if (req.version() == null) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "缺少 version（乐观锁）");
         }
+        // MetaHandler 的 strictUpdateFill 只在字段为空时填充；这里 note 是从库里读出来的，
+        // updatedAt/updatedBy 已有旧值，不显式覆盖会把原值写回去，保存时间永远停在创建时刻。
+        note.setUpdatedAt(Instant.now());
+        note.setUpdatedBy(me);
         note.setVersion(req.version().intValue());
         if (noteMapper.updateById(note) == 0) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT);

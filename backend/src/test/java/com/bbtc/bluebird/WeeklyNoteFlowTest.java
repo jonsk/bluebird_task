@@ -27,6 +27,7 @@ import java.util.UUID;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -151,6 +152,26 @@ class WeeklyNoteFlowTest {
         JsonNode second = createWeekly(u);
         assertEquals(id, second.path("id").asLong());
         assertEquals(content, second.path("content").asText());
+    }
+
+    @Test
+    void updateRefreshesUpdatedAt() throws Exception {
+        SysUser u = user("weekly-time", null, "COMMON");
+        JsonNode created = createWeekly(u);
+        long id = created.path("id").asLong();
+        String before = created.path("updatedAt").asText();
+
+        // updatedAt 精度足够，但避免两次写入落在同一毫秒造成误判。
+        Thread.sleep(5);
+        String body = mvc.perform(auth(put("/api/v1/notes/" + id), u)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"<p>更新后的周记录</p>\",\"version\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String after = objectMapper.readTree(body).path("data").path("updatedAt").asText();
+
+        assertNotEquals(before, after, "updatedAt 应随保存刷新：" + before + " -> " + after);
     }
 
     @Test

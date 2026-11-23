@@ -212,6 +212,8 @@ class WeeklyReportFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(10006));
 
+        java.time.Instant before = reportMapper.selectById(report.getId()).getUpdatedAt();
+        Thread.sleep(5);
         String body = mvc.perform(put("/api/v1/weekly-reports/" + report.getId())
                         .header("Authorization", token(owner))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -222,5 +224,7 @@ class WeeklyReportFlowTest {
         JsonNode data = objectMapper.readTree(body).path("data");
         org.junit.jupiter.api.Assertions.assertEquals("DONE", data.path("status").asText());
         org.junit.jupiter.api.Assertions.assertEquals("<p>final</p>", data.path("contentHtml").asText());
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                before, java.time.Instant.parse(data.path("updatedAt").asText()));
     }
 }
