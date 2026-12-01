@@ -636,9 +636,8 @@
   text-decoration-color: var(--el-border-color);
 }
 
-/* 待办创建时间：独立右侧列，长文本换行时贴首行，不占用历史待办的空间。 */
-.note-prose ul[data-type='taskList'] li[data-created-at-label]::after {
-  content: attr(data-created-at-label);
+/* Task time: show latest update on the right; hover reveals creation time. */
+.note-prose ul[data-type='taskList'] .note-task-time {
   flex: 0 0 auto;
   margin-left: auto;
   padding-top: 1px;
@@ -646,8 +645,12 @@
   font-size: 12px;
   line-height: 20px;
   white-space: nowrap;
-  pointer-events: none;
+  cursor: help;
   user-select: none;
+}
+
+.note-prose ul[data-type='taskList'] .note-task-time[hidden] {
+  display: none;
 }
 
 .note-prose blockquote {

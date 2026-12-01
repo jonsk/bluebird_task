@@ -15,10 +15,40 @@ function createEditor(content: string) {
 const TASK_CONTENT =
   '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>任务</p></li></ul>'
 
+const TASK_WITH_TIME =
+  '<ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-created-at="2026-01-01T00:00:00.000Z" data-created-at-label="2026-01-01 08:00" data-updated-at="2026-01-01T00:00:00.000Z" data-updated-at-label="2026-01-01 08:00"><p>任务</p></li></ul>'
+
+const TASK_WITH_CREATED_ONLY =
+  '<ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-created-at="2026-01-01T00:00:00.000Z" data-created-at-label="2026-01-01 08:00"><p>任务</p></li></ul>'
+
+const NESTED_TASKS =
+  '<ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-created-at="2026-01-01T00:00:00.000Z" data-created-at-label="2026-01-01 08:00" data-updated-at="2026-01-01T00:00:00.000Z" data-updated-at-label="2026-01-01 08:00"><p>父</p><ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-created-at="2026-01-02T00:00:00.000Z" data-created-at-label="2026-01-02 08:00" data-updated-at="2026-01-02T00:00:00.000Z" data-updated-at-label="2026-01-02 08:00"><p>子</p></li></ul></li></ul>'
+
 const CREATED_AT_LABEL_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/
 
 function taskItems(editor: Editor): Element[] {
   return Array.from(editor.view.dom.querySelectorAll('li[data-checked]'))
+}
+
+function taskTime(item: Element): HTMLElement {
+  const time = item.querySelector<HTMLElement>('.note-task-time')
+  if (!time) {
+    throw new Error('待办时间元素不存在')
+  }
+  return time
+}
+
+function taskTextPosition(editor: Editor, text: string): number {
+  let position = -1
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText && node.text === text) {
+      position = pos
+    }
+  })
+  if (position < 0) {
+    throw new Error(`找不到待办文字：${text}`)
+  }
+  return position
 }
 
 describe('NoteTaskItem', () => {
@@ -66,6 +96,171 @@ describe('NoteTaskItem', () => {
     editor.destroy()
   })
 
+  it('编辑正文刷新更新时间，创建时间保持不变', () => {
+    const editor = createEditor(TASK_WITH_TIME)
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+      editor.commands.insertContentAt(5, '更新')
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-created-at-label')).toBe('2026-01-01 08:00')
+      expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
+      expect(taskTime(item).textContent).toBe('2026-01-02 09:30')
+      expect(taskTime(item).title).toBe('创建于 2026-01-01 08:00')
+      expect(editor.getHTML()).toContain('data-updated-at-label="2026-01-02 09:30"')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('勾选待办刷新更新时间，创建时间保持不变', () => {
+    const editor = createEditor(TASK_WITH_TIME)
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+
+      const input = editor.view.dom.querySelector('input[type="checkbox"]') as HTMLInputElement
+      input.checked = true
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-checked')).toBe('true')
+      expect(item?.getAttribute('data-created-at-label')).toBe('2026-01-01 08:00')
+      expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('光标移动不刷新更新时间', () => {
+    const editor = createEditor(TASK_WITH_TIME)
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+      editor.commands.setTextSelection(5)
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-01 08:00')
+      expect(taskTime(item).textContent).toBe('2026-01-01 08:00')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('拖动期间的内容事务不刷新更新时间', () => {
+    const editor = createEditor(TASK_WITH_TIME)
+    const view = editor.view as unknown as { dragging?: unknown }
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+      view.dragging = {}
+      editor.commands.insertContentAt(5, '移动')
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-01 08:00')
+      expect(taskTime(item).textContent).toBe('2026-01-01 08:00')
+    } finally {
+      view.dragging = null
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('修改子待办不刷新父待办更新时间', () => {
+    const editor = createEditor(NESTED_TASKS)
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 3, 10, 0))
+      editor.commands.insertContentAt(taskTextPosition(editor, '子') + 1, '更新')
+
+      const items = taskItems(editor)
+      expect(items[0]?.getAttribute('data-updated-at-label')).toBe('2026-01-01 08:00')
+      expect(items[1]?.getAttribute('data-updated-at-label')).toBe('2026-01-03 10:00')
+      expect(items[0]?.getAttribute('data-created-at-label')).toBe('2026-01-01 08:00')
+      expect(items[1]?.getAttribute('data-created-at-label')).toBe('2026-01-02 08:00')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('历史待办先显示创建时间，编辑后显示更新时间', () => {
+    const editor = createEditor(TASK_WITH_CREATED_ONLY)
+
+    try {
+      const before = taskItems(editor)[0]
+      expect(taskTime(before).textContent).toBe('2026-01-01 08:00')
+      expect(taskTime(before).title).toBe('创建于 2026-01-01 08:00')
+
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+      editor.commands.insertContentAt(5, '更新')
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-created-at-label')).toBe('2026-01-01 08:00')
+      expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
+      expect(taskTime(item).textContent).toBe('2026-01-02 09:30')
+      expect(taskTime(item).title).toBe('创建于 2026-01-01 08:00')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('没有创建时间的旧待办编辑后显示更新时间，悬停提示未知', () => {
+    const editor = createEditor(TASK_CONTENT)
+
+    try {
+      const before = taskItems(editor)[0]
+      expect(taskTime(before).hidden).toBe(true)
+
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+      editor.commands.insertContentAt(5, '更新')
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-created-at')).toBeNull()
+      expect(taskTime(item).hidden).toBe(false)
+      expect(taskTime(item).textContent).toBe('2026-01-02 09:30')
+      expect(taskTime(item).title).toBe('创建时间未知')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
+  it('没有创建时间的旧待办勾选后也写入更新时间', () => {
+    const editor = createEditor(TASK_CONTENT)
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
+
+      const input = editor.view.dom.querySelector('input[type="checkbox"]') as HTMLInputElement
+      input.checked = true
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+
+      const item = taskItems(editor)[0]
+      expect(item?.getAttribute('data-checked')).toBe('true')
+      expect(item?.getAttribute('data-created-at')).toBeNull()
+      expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
+      expect(taskTime(item).hidden).toBe(false)
+      expect(taskTime(item).title).toBe('创建时间未知')
+    } finally {
+      vi.useRealTimers()
+      editor.destroy()
+    }
+  })
+
   it('工具栏/斜杠命令切换待办清单时写入创建时间', () => {
     const editor = createEditor('<p>新任务</p>')
 
@@ -76,7 +271,13 @@ describe('NoteTaskItem', () => {
     const item = taskItems(editor)[0]
     expect(item?.getAttribute('data-created-at')).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     expect(item?.getAttribute('data-created-at-label')).toMatch(CREATED_AT_LABEL_RE)
+    expect(item?.getAttribute('data-updated-at-label')).toBe(
+      item?.getAttribute('data-created-at-label'),
+    )
+    expect(taskTime(item).textContent).toBe(item?.getAttribute('data-created-at-label'))
+    expect(taskTime(item).title).toBe(`创建于 ${item?.getAttribute('data-created-at-label')}`)
     expect(editor.getHTML()).toContain('data-created-at-label=')
+    expect(editor.getHTML()).toContain('data-updated-at-label=')
 
     // 保存后重新载入仍能解析出展示值。
     editor.commands.setContent(editor.getHTML())
@@ -133,6 +334,9 @@ describe('NoteTaskItem', () => {
     expect(items).toHaveLength(2)
     expect(items[0]?.getAttribute('data-created-at-label')).toBeNull()
     expect(items[1]?.getAttribute('data-created-at-label')).toMatch(CREATED_AT_LABEL_RE)
+    expect(items[1]?.getAttribute('data-updated-at-label')).toBe(
+      items[1]?.getAttribute('data-created-at-label'),
+    )
 
     editor.destroy()
   })
@@ -162,6 +366,7 @@ describe('NoteTaskItem', () => {
 
     expect(item?.attrs.createdAtLabel).not.toBe('2026-01-01 00:00')
     expect(item?.attrs.createdAtLabel).toMatch(CREATED_AT_LABEL_RE)
+    expect(item?.attrs.updatedAtLabel).toBe(item?.attrs.createdAtLabel)
 
     editor.destroy()
   })
