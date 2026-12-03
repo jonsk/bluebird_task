@@ -11,6 +11,7 @@ const stubs = {
   'el-skeleton': true,
   'el-empty': true,
   'el-button': true,
+  'el-icon': true,
 }
 
 describe('NoteMiniList', () => {
@@ -28,6 +29,25 @@ describe('NoteMiniList', () => {
     expect(w.text()).toContain('2026-11-16 ~ 2026-11-22')
     expect(w.findAll('.note-mini-list__tag')).toHaveLength(2)
     expect(w.find('.note-mini-list__footer').exists()).toBe(false)
+  })
+
+  it('每日历史可显示删除按钮，点击不触发打开', async () => {
+    const w = mount(NoteMiniList, {
+      props: {
+        notes: notes.slice(0, 1),
+        period: 'DAY',
+        showFooter: false,
+        showRemove: true,
+      },
+      global: { stubs },
+    })
+
+    const remove = w.find('.note-mini-list__remove')
+    expect(remove.exists()).toBe(true)
+    await remove.trigger('click')
+
+    expect(w.emitted('remove')?.[0]).toEqual([1])
+    expect(w.emitted('open')).toBeUndefined()
   })
 
   it('默认保留「查看全部」入口', () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight } from '@element-plus/icons-vue'
+import { ArrowRight, Delete } from '@element-plus/icons-vue'
 import { plainSummary } from '@/utils/richText'
 import type { NoteBrief, NotePeriod } from '@/types/note'
 import { weekRangeLabel } from '@/utils/date'
@@ -18,8 +18,18 @@ const props = withDefaults(
     showFooter?: boolean
     /** 条目上的标签文案（如「未来」）；不传不显示 */
     tagText?: string
+    /** 是否在条目右侧显示删除按钮（每日页历史列表使用） */
+    showRemove?: boolean
   }>(),
-  { loading: false, activeId: null, period: 'DAY', emptyText: undefined, showFooter: true, tagText: undefined },
+  {
+    loading: false,
+    activeId: null,
+    period: 'DAY',
+    emptyText: undefined,
+    showFooter: true,
+    tagText: undefined,
+    showRemove: false,
+  },
 )
 
 /** 周记录的 logDate 就是该周周一，展示时展开成区间。 */
@@ -30,13 +40,14 @@ function noteLabel(note: NoteBrief): string {
 
 const emit = defineEmits<{
   (e: 'open', id: number): void
+  (e: 'remove', id: number): void
   (e: 'view-all'): void
 }>()
 </script>
 
 <template>
   <div class="note-mini-list">
-    <el-skeleton v-if="loading" :rows="3" animated />
+    <el-skeleton v-if="loading && !notes.length" :rows="3" animated />
     <el-empty
       v-else-if="!notes.length"
       :description="emptyText ?? (period === 'WEEK' ? '本周暂无记录' : '今日暂无日志')"
@@ -53,6 +64,15 @@ const emit = defineEmits<{
         <span class="note-mini-list__date">{{ noteLabel(note) }}</span>
         <span v-if="tagText" class="note-mini-list__tag">{{ tagText }}</span>
         <span class="note-mini-list__summary">{{ plainSummary(note.contentSummary) || (period === 'WEEK' ? '暂无内容' : '（无内容）') }}</span>
+        <button
+          v-if="showRemove"
+          class="note-mini-list__remove"
+          type="button"
+          aria-label="删除日志"
+          @click.stop="note.id != null && emit('remove', note.id)"
+        >
+          <el-icon><Delete /></el-icon>
+        </button>
       </li>
     </ul>
     <div v-if="showFooter" class="note-mini-list__footer">
@@ -102,6 +122,29 @@ const emit = defineEmits<{
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--bb-text-secondary);
+}
+.note-mini-list__remove {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--bb-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.note-mini-list__item:hover .note-mini-list__remove,
+.note-mini-list__item.is-active .note-mini-list__remove,
+.note-mini-list__remove:focus-visible {
+  opacity: 1;
+}
+.note-mini-list__remove:hover {
+  background: var(--bg-hover);
+  color: var(--el-color-danger);
 }
 .note-mini-list__footer {
   display: flex;
