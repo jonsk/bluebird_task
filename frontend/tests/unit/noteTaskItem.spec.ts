@@ -108,7 +108,8 @@ describe('NoteTaskItem', () => {
       expect(item?.getAttribute('data-created-at-label')).toBe('2026-01-01 08:00')
       expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
       expect(taskTime(item).textContent).toBe('2026-01-02 09:30')
-      expect(taskTime(item).title).toBe('创建于 2026-01-01 08:00')
+      expect(taskTime(item).dataset.createdTitle).toBe('创建于 2026-01-01 08:00')
+      expect(taskTime(item).getAttribute('title')).toBeNull()
       expect(editor.getHTML()).toContain('data-updated-at-label="2026-01-02 09:30"')
     } finally {
       vi.useRealTimers()
@@ -199,7 +200,7 @@ describe('NoteTaskItem', () => {
     try {
       const before = taskItems(editor)[0]
       expect(taskTime(before).textContent).toBe('2026-01-01 08:00')
-      expect(taskTime(before).title).toBe('创建于 2026-01-01 08:00')
+      expect(taskTime(before).dataset.createdTitle).toBe('创建于 2026-01-01 08:00')
 
       vi.useFakeTimers()
       vi.setSystemTime(new Date(2026, 0, 2, 9, 30))
@@ -209,7 +210,7 @@ describe('NoteTaskItem', () => {
       expect(item?.getAttribute('data-created-at-label')).toBe('2026-01-01 08:00')
       expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
       expect(taskTime(item).textContent).toBe('2026-01-02 09:30')
-      expect(taskTime(item).title).toBe('创建于 2026-01-01 08:00')
+      expect(taskTime(item).dataset.createdTitle).toBe('创建于 2026-01-01 08:00')
     } finally {
       vi.useRealTimers()
       editor.destroy()
@@ -231,7 +232,7 @@ describe('NoteTaskItem', () => {
       expect(item?.getAttribute('data-created-at')).toBeNull()
       expect(taskTime(item).hidden).toBe(false)
       expect(taskTime(item).textContent).toBe('2026-01-02 09:30')
-      expect(taskTime(item).title).toBe('创建时间未知')
+      expect(taskTime(item).dataset.createdTitle).toBe('创建时间未知')
     } finally {
       vi.useRealTimers()
       editor.destroy()
@@ -254,7 +255,7 @@ describe('NoteTaskItem', () => {
       expect(item?.getAttribute('data-created-at')).toBeNull()
       expect(item?.getAttribute('data-updated-at-label')).toBe('2026-01-02 09:30')
       expect(taskTime(item).hidden).toBe(false)
-      expect(taskTime(item).title).toBe('创建时间未知')
+      expect(taskTime(item).dataset.createdTitle).toBe('创建时间未知')
     } finally {
       vi.useRealTimers()
       editor.destroy()
@@ -275,7 +276,7 @@ describe('NoteTaskItem', () => {
       item?.getAttribute('data-created-at-label'),
     )
     expect(taskTime(item).textContent).toBe(item?.getAttribute('data-created-at-label'))
-    expect(taskTime(item).title).toBe(`创建于 ${item?.getAttribute('data-created-at-label')}`)
+    expect(taskTime(item).dataset.createdTitle).toBe(`创建于 ${item?.getAttribute('data-created-at-label')}`)
     expect(editor.getHTML()).toContain('data-created-at-label=')
     expect(editor.getHTML()).toContain('data-updated-at-label=')
 

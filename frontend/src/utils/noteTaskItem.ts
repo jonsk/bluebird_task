@@ -103,7 +103,7 @@ function syncTaskTimeElement(element: HTMLElement, node: ProseMirrorNode): void 
   if (!label) {
     element.hidden = true
     element.textContent = ''
-    element.removeAttribute('title')
+    delete element.dataset.createdTitle
     element.removeAttribute('aria-label')
     return
   }
@@ -111,7 +111,8 @@ function syncTaskTimeElement(element: HTMLElement, node: ProseMirrorNode): void 
   const created = taskCreatedTitle(node.attrs)
   element.hidden = false
   element.textContent = label
-  element.title = created
+  // 原生 title 的位置由浏览器决定；这里交给 CSS 在上方绘制提示。
+  element.dataset.createdTitle = created
   element.setAttribute('aria-label', `${label}，${created}`)
 }
 
