@@ -14,6 +14,7 @@ const route = reactive({
   name: 'Notebook',
   path: '/notebooks',
   query: {} as Record<string, string>,
+  params: {} as Record<string, string>,
   meta: { module: 'note', title: '笔记' },
 })
 const router = {
@@ -112,6 +113,7 @@ async function settle(): Promise<void> {
 beforeEach(() => {
   setActivePinia(createPinia())
   route.query = {}
+  route.params = {}
   router.push.mockClear()
   router.replace.mockClear()
   listNotePages.mockReset()
@@ -129,7 +131,7 @@ beforeEach(() => {
 
 describe('NotebookView · 默认打开第一条', () => {
   it('选中笔记本后自动打开该本第一条笔记', async () => {
-    route.query = { book: '1' }
+    route.params = { bookId: '1' }
     const w = shallowMount(NotebookView, { global: globalStubs })
     await settle()
 
@@ -141,7 +143,7 @@ describe('NotebookView · 默认打开第一条', () => {
   })
 
   it('URL 已带 page 时尊重它，不被第一条顶掉', async () => {
-    route.query = { book: '1', page: '999' }
+    route.params = { bookId: '1', pageId: '999' }
     getNotePage.mockResolvedValue({
       id: 999,
       notebookId: 1,
@@ -159,7 +161,7 @@ describe('NotebookView · 默认打开第一条', () => {
 
   it('笔记本为空时不打开任何笔记', async () => {
     listNotePages.mockResolvedValue({ list: [], total: 0, page: 1, size: 20 })
-    route.query = { book: '1' }
+    route.params = { bookId: '1' }
     shallowMount(NotebookView, { global: globalStubs })
     await settle()
 
@@ -169,7 +171,7 @@ describe('NotebookView · 默认打开第一条', () => {
 
 describe('NotebookView · 列表项删除入口', () => {
   it('编辑器上方不再有标题栏，删除按钮在列表项上', async () => {
-    route.query = { book: '1' }
+    route.params = { bookId: '1' }
     const w = shallowMount(NotebookView, { global: globalStubs })
     await settle()
 
@@ -182,7 +184,7 @@ describe('NotebookView · 列表项删除入口', () => {
   })
 
   it('点列表项的删除图标不会同时触发「打开这篇笔记」', async () => {
-    route.query = { book: '1' }
+    route.params = { bookId: '1' }
     // 模拟用户在确认框点「取消」：Promise reject，删除不执行
     const { ElMessageBox } = await import('element-plus')
     ;(ElMessageBox.confirm as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(

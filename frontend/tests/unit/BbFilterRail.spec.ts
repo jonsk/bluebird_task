@@ -14,6 +14,7 @@ const route = reactive({
   name: 'NoteHome',
   path: '/notes',
   query: {} as Record<string, string>,
+  params: {} as Record<string, string>,
   meta: { module: 'note' } as Record<string, unknown>,
 })
 const router = { push: vi.fn(() => Promise.resolve()), replace: vi.fn(() => Promise.resolve()) }
@@ -127,6 +128,7 @@ beforeEach(() => {
   route.name = 'NoteHome'
   route.path = '/notes'
   route.query = {}
+  route.params = {}
   route.meta = { module: 'note' }
   authState.user = { name: '张三', username: 'zhangli', managerCanReadSubordinate: false }
   authState.hasRole = (...roles: string[]) => roles.includes('USER')
@@ -223,11 +225,11 @@ describe('BbFilterRail · 笔记本分组（笔记模块的一级入口）', () 
     expect(w.text()).toContain('还没有笔记本')
   })
 
-  it('点击笔记本跳转到笔记页并带上 book', async () => {
+  it('点击笔记本跳转到笔记页并带上 bookId 路径段', async () => {
     notebookState.notebooks = [{ id: 11, name: '工作', sort: 0, pageCount: 2 }]
     const w = mountRail()
     await w.find('[data-test="nav-book-11"]').trigger('click')
-    expect(router.push).toHaveBeenCalledWith({ name: 'Notebook', query: { book: '11' } })
+    expect(router.push).toHaveBeenCalledWith({ name: 'Notebook', params: { bookId: '11' } })
   })
 
   it('折叠状态持久化到 localStorage', async () => {
@@ -242,11 +244,11 @@ describe('BbFilterRail · 笔记本分组（笔记模块的一级入口）', () 
     expect((w2.find('.rail-books__list').element as HTMLElement).style.display).toBe('none')
   })
 
-  it('当前笔记本高亮（route.name=Notebook 且 query.book 匹配）', () => {
+  it('当前笔记本高亮（route.name=Notebook 且 params.bookId 匹配）', () => {
     notebookState.notebooks = [{ id: 11, name: '工作', sort: 0, pageCount: 1 }]
     route.name = 'Notebook'
-    route.path = '/notebooks'
-    route.query = { book: '11' }
+    route.path = '/notebooks/11'
+    route.params = { bookId: '11' }
     const w = mountRail()
     expect(w.find('[data-test="nav-book-11"]').classes()).toContain('is-active')
   })

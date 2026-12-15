@@ -59,7 +59,7 @@ const activeBook = computed(
 /**
  * 切到某本（**不含导航**）：加载列表，并在没有指定笔记时**默认打开第一条**。
  *
- * <p>选本动作由左侧导航的 URL 驱动，页面通过 watch(route.query.book) 响应，
+ * <p>选本动作由左侧导航的 URL 驱动，页面通过 watch(route.params.bookId) 响应，
  * 因此这里不再 `syncUrl()`，避免和导航形成双向写。
  *
  * <p>「默认第一条」只在 URL 没有 `?page=` 时生效：从搜索/收藏直接带 page 进来时
@@ -80,10 +80,10 @@ async function openBook(id: number, opts: { keepPage?: boolean } = {}): Promise<
   const first = pages.value[0]
   if (first?.id != null) {
     await openPage(first.id)
-    // 把 page 写进 URL，保证刷新/返回时仍停在这条
+    // 把 pageId 写进路径，保证刷新/返回时仍停在这条
     void router.replace({
       name: 'Notebook',
-      query: { ...route.query, book: String(id), page: String(first.id) },
+      params: { bookId: String(id), pageId: String(first.id) },
     })
   }
 }
@@ -240,17 +240,20 @@ const pageEndpoints: NoteEditorEndpoints = {
   },
 }
 
-/** 用户点击列表卡片：改 URL，由 watch(route.query.page) 驱动加载。 */
+/** 用户点击列表卡片：改 URL（路径段），由 watch(route.params.pageId) 驱动加载。 */
 function selectPage(id: number): void {
   if (activePageId.value === id) return
-  void router.push({ name: 'Notebook', query: { ...route.query, page: String(id) } })
+  void router.push({
+    name: 'Notebook',
+    params: { bookId: String(activeBookId.value), pageId: String(id) },
+  })
 }
 
 /**
  * 打开某篇笔记（**只加载数据，不写 URL**）。
  *
- * <p>写 URL 由调用方负责：导航/点击列表会改 query，`watch(route.query.page)`
- * 再驱动这里；若这里也写回 query，就形成双向写（虽有幂等守卫不致命，但易混淆）。
+ * <p>写 URL 由调用方负责：导航/点击列表会改路径段，`watch(route.params.pageId)`
+ * 再驱动这里；若这里也写回 URL，就形成双向写（虽有幂等守卫不致命，但易混淆）。
  */
 async function openPage(id: number): Promise<void> {
   if (activePageId.value === id) return
@@ -348,7 +351,7 @@ async function removePageById(id: number): Promise<void> {
         await openPage(first.id)
         void router.replace({
           name: 'Notebook',
-          query: { ...route.query, book: String(activeBookId.value), page: String(first.id) },
+          params: { bookId: String(activeBookId.value), pageId: String(first.id) },
         })
       }
     }
@@ -405,12 +408,17 @@ async function openSearchResult(item: NotePageBrief): Promise<void> {
 
 /* ==================== URL 同步 ==================== */
 
-/** 单路由 + query：`/notebooks?book=12&page=345`，刷新可回到原位。 */
+/**
+ * 与当前选中状态对齐 URL（路径段形态）。
+ *
+ * <p>`pageId` 为空时必须显式传空串：Vue Router 对路由 params 会**沿用上一次的值**，
+ * 只省略字段的话 `/notebooks/12/345` 回不到 `/notebooks/12`。
+ */
 function syncUrl(): void {
-  const query: Record<string, string> = {}
-  if (activeBookId.value != null) query.book = String(activeBookId.value)
-  if (activePageId.value != null) query.page = String(activePageId.value)
-  void router.replace({ name: 'Notebook', query })
+  const params: Record<string, string> = {}
+  params.bookId = activeBookId.value != null ? String(activeBookId.value) : ''
+  params.pageId = activePageId.value != null ? String(activePageId.value) : ''
+  void router.replace({ name: 'Notebook', params })
 }
 
 /* ==================== 初始化 ==================== */
@@ -436,16 +444,16 @@ function formatUpdated(at?: string | null): string {
 watch(keyword, () => onKeywordChange())
 
 /**
- * 选中笔记本：URL 是唯一事实来源（左侧导航点选 → 改 query → 这里响应）。
+ * 选中笔记本：URL 是唯一事实来源（左侧导航点选 → 改路径段 → 这里响应）。
  *
- * <p>`immediate` 同时承担首屏初始化：带了合法 `?book=` 就用它，
+ * <p>`immediate` 同时承担首屏初始化：带了合法 `:bookId` 就用它，
  * 否则默认落到第一本（产品确认的默认行为）。
  */
 watch(
-  () => route.query.book,
+  () => route.params.bookId,
   async (raw) => {
     if (!store.loaded) await store.refresh()
-    const fromUrl = raw != null && raw !== '' ? Number(raw) : null
+    const fromUrl = typeof raw === 'string' && raw !== '' ? Number(raw) : null
     const target =
       fromUrl != null && store.notebooks.some((b) => b.id === fromUrl)
         ? fromUrl
@@ -456,25 +464,28 @@ watch(
       pageTotal.value = 0
       return
     }
-    // 默认落到第一本时把 URL 补上，刷新/分享后能回到同一本
+    // 默认落到第一本时把路径补上，刷新/分享后能回到同一本
     if (fromUrl !== target) {
-      void router.replace({ name: 'Notebook', query: { ...route.query, book: String(target) } })
+      void router.replace({
+        name: 'Notebook',
+        params: { bookId: String(target), pageId: (route.params.pageId as string) || '' },
+      })
     }
-    // URL 带了 page（搜索直达 / 刷新恢复）就尊重它，不要用「第一条」顶掉
-    const pageFromUrl = route.query.page
-    const keepPage = pageFromUrl != null && pageFromUrl !== ''
+    // URL 带了 pageId（搜索直达 / 刷新恢复）就尊重它，不要用「第一条」顶掉
+    const pageFromUrl = route.params.pageId
+    const keepPage = typeof pageFromUrl === 'string' && pageFromUrl !== ''
     await openBook(target, { keepPage })
   },
   { immediate: true },
 )
 
-/** 选中笔记：同样由 URL 驱动（`?page=`），刷新可回到同一篇。 */
+/** 选中笔记：同样由 URL 驱动（`:pageId`），刷新可回到同一篇。 */
 watch(
-  () => route.query.page,
+  () => route.params.pageId,
   async (raw) => {
-    const id = raw != null && raw !== '' ? Number(raw) : null
+    const id = typeof raw === 'string' && raw !== '' ? Number(raw) : null
     if (id == null) {
-      // 切本时导航会去掉 page，这里同步清空编辑区
+      // 切本时导航会去掉 pageId，这里同步清空编辑区
       if (activePageId.value != null) {
         activePageId.value = null
         editing.value = null
