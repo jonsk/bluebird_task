@@ -702,7 +702,9 @@ watch(
   height: 100%;
   display: flex;
   min-height: 0;
-  padding: 0 var(--bb-page-padding) 0 0;
+  /* 左右都要留出页面栅格：编辑器现在在最左，左侧不留白会直接贴住导航栏。
+     与其他日志页（NoteHomeView / WeeklyNoteView）保持同一口径。 */
+  padding: 0 var(--bb-page-padding);
   box-sizing: border-box;
 }
 
