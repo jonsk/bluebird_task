@@ -59,6 +59,9 @@ backend/src/main/resources/static/
 # ---- WorkBuddy 会话数据（不入库）----
 .workbuddy/
 
+# ---- opencode 工具目录（含 node_modules，不入库）----
+.opencode/
+
 # ---- IDE / 系统 ----
 .idea/
 .vscode/
@@ -77,6 +80,8 @@ gitleaks-report.*
 
 # runtime-released config & local data (ADR-010/016)
 /backend/application.yml
+# 仓库根目录的遗留副本（真实配置在 backend/ 下），避免误提交
+/application.yml
 /backend/data/
 data/
 # ---- 部署产物（deploy/package.sh 输出）----
