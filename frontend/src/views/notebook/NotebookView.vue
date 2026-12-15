@@ -57,21 +57,35 @@ const activeBook = computed(
 )
 
 /**
- * 切到某本（**不含导航**）：只负责加载数据。
+ * 切到某本（**不含导航**）：加载列表，并在没有指定笔记时**默认打开第一条**。
  *
  * <p>选本动作由左侧导航的 URL 驱动，页面通过 watch(route.query.book) 响应，
  * 因此这里不再 `syncUrl()`，避免和导航形成双向写。
+ *
+ * <p>「默认第一条」只在 URL 没有 `?page=` 时生效：从搜索/收藏直接带 page 进来时
+ * 必须尊重那个 page，否则会把用户要看的笔记顶掉。
  */
-async function openBook(id: number): Promise<void> {
+async function openBook(id: number, opts: { keepPage?: boolean } = {}): Promise<void> {
   if (activeBookId.value === id) return
   await saveCurrent()
   activeBookId.value = id
   pageNo.value = 1
   keyword.value = ''
-  // 切本时清空选中笔记：右栏回空态，避免显示上一本的内容
+  // 切本时清空选中笔记：避免显示上一本的内容
   activePageId.value = null
   editing.value = null
   await loadPages()
+  if (opts.keepPage) return
+  // 默认展示本内第一条：省掉「选本 → 再点一次列表」这一步
+  const first = pages.value[0]
+  if (first?.id != null) {
+    await openPage(first.id)
+    // 把 page 写进 URL，保证刷新/返回时仍停在这条
+    void router.replace({
+      name: 'Notebook',
+      query: { ...route.query, book: String(id), page: String(first.id) },
+    })
+  }
 }
 
 /**
@@ -421,7 +435,10 @@ watch(
     if (fromUrl !== target) {
       void router.replace({ name: 'Notebook', query: { ...route.query, book: String(target) } })
     }
-    await openBook(target)
+    // URL 带了 page（搜索直达 / 刷新恢复）就尊重它，不要用「第一条」顶掉
+    const pageFromUrl = route.query.page
+    const keepPage = pageFromUrl != null && pageFromUrl !== ''
+    await openBook(target, { keepPage })
   },
   { immediate: true },
 )
