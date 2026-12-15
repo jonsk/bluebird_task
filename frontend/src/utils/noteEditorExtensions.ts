@@ -1,4 +1,4 @@
-﻿import StarterKit from '@tiptap/starter-kit'
+import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import Highlight from '@tiptap/extension-highlight'
 import { TextStyle } from '@tiptap/extension-text-style'
@@ -21,12 +21,18 @@ export interface NoteExtensionOptions {
   /** editor = 可编辑（带占位符）；render = 只读详情渲染。 */
   mode?: 'editor' | 'render'
   placeholder?: string
-  /** weekly = 周报编辑器：不注册依赖 noteId 的节点（附件/图片/斜杠菜单/链接点击）。 */
-  variant?: 'note' | 'weekly'
+  /**
+   * note = 工作日志/每周记录（全功能）；
+   * weekly = AI 周报编辑器：不注册依赖 noteId 的节点（附件/图片/斜杠菜单/链接点击）；
+   * notebook = 自由笔记：**保留图片与附件**（端点可注入，不绑 note 目录），
+   *            但不注册 NoteLinkClick（笔记没有「引用工作日志」语义）。
+   */
+  variant?: 'note' | 'weekly' | 'notebook'
 }
 
 export const NOTE_PLACEHOLDER = '记录今日工作…（Ctrl+Enter 保存）'
 export const WEEKLY_PLACEHOLDER = '点击「AI 生成」自动生成 AI 周工作总结，或直接手动撰写…'
+export const NOTEBOOK_PLACEHOLDER = '开始记笔记…（Ctrl+Enter 立即保存）'
 
 /**
  * 日志编辑器 / 只读渲染共用的 Tiptap 扩展集合。
@@ -38,7 +44,11 @@ export const WEEKLY_PLACEHOLDER = '点击「AI 生成」自动生成 AI 周工�
  */
 export function buildNoteExtensions(options: NoteExtensionOptions = {}) {
   const mode = options.mode ?? 'editor'
-  const isWeekly = options.variant === 'weekly'
+  const variant = options.variant ?? 'note'
+  const isWeekly = variant === 'weekly'
+  const isNotebook = variant === 'notebook'
+  /** 依赖「笔记资源」的节点（图片/附件）：笔记同样需要，周报不需要。 */
+  const hasResources = !isWeekly
   const extensions = [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
@@ -67,9 +77,8 @@ export function buildNoteExtensions(options: NoteExtensionOptions = {}) {
     }),
     DetailsSummary,
     DetailsContent,
-    ...(isWeekly
-      ? []
-      : [
+    ...(hasResources
+      ? [
           Image.configure({
             inline: false,
             allowBase64: false,
@@ -84,7 +93,8 @@ export function buildNoteExtensions(options: NoteExtensionOptions = {}) {
               alwaysPreserveAspectRatio: true,
             },
           }),
-        ]),
+        ]
+      : []),
     TableKit.configure({
       table: {
         resizable: true,
@@ -95,7 +105,7 @@ export function buildNoteExtensions(options: NoteExtensionOptions = {}) {
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     NoteTypography,
     NoteIndent,
-    ...(isWeekly ? [] : [NoteAttachment]),
+    ...(hasResources ? [NoteAttachment] : []),
     NoteEmoji,
     TableOfContents.configure({
       anchorTypes: ['heading'],
@@ -111,11 +121,19 @@ export function buildNoteExtensions(options: NoteExtensionOptions = {}) {
   ]
 
   if (mode === 'editor') {
+    const defaultPlaceholder = isWeekly
+      ? WEEKLY_PLACEHOLDER
+      : isNotebook
+        ? NOTEBOOK_PLACEHOLDER
+        : NOTE_PLACEHOLDER
     return [
       ...extensions,
-      ...(isWeekly ? [] : [NoteLinkClick, SlashCommand]),
+      // 笔记保留斜杠命令（标题/待办很方便），只有周报不需要；
+      // 链接点击跳转是「引用工作日志」语义，周报与笔记都不注册。
+      ...(isWeekly ? [] : [SlashCommand]),
+      ...(isWeekly || isNotebook ? [] : [NoteLinkClick]),
       Placeholder.configure({
-        placeholder: options.placeholder ?? (isWeekly ? WEEKLY_PLACEHOLDER : NOTE_PLACEHOLDER),
+        placeholder: options.placeholder ?? defaultPlaceholder,
       }),
     ]
   }

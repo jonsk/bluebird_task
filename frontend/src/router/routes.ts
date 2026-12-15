@@ -121,6 +121,16 @@ export const routes: RouteRecordRaw[] = [
           requiresAuth: true,
         },
       },
+      /**
+       * 自由笔记：独立模块（不复用 note 表），无周期、仅自己可见。
+       * 单路由 + query（`?book=&page=`）指向当前笔记本与笔记，刷新可回到原位。
+       */
+      {
+        path: 'notebooks',
+        name: 'Notebook',
+        component: () => import('@/views/notebook/NotebookView.vue'),
+        meta: { module: 'note', title: '笔记', requiresAuth: true },
+      },
     ],
   },
   /**

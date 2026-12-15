@@ -119,7 +119,13 @@ describe('BbFilterRail · 工作日志分组', () => {
   it('普通用户：只有每日工作记录，无员工、无全部日志、无授权入口', () => {
     const w = mountRail()
     const tests = navTests(w)
-    expect(tests).toEqual(['nav-note-mine', 'nav-note-weekly', 'nav-note-weekly-report'])
+    // 笔记插在员工日志之前（与下属数据无关，非管理员看到的顺序不跳变）
+    expect(tests).toEqual([
+      'nav-note-mine',
+      'nav-note-weekly',
+      'nav-note-notebook',
+      'nav-note-weekly-report',
+    ])
     expect(tests).not.toContain('nav-note-shared')
     expect(tests).not.toContain('nav-note-grants')
   })

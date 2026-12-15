@@ -68,6 +68,9 @@ const noteNavItems = computed<
     { name: 'NoteHome', label: '每日工作记录', icon: Notebook, test: 'note-mine' },
   ]
   items.push({ name: 'WeeklyNoteHome', label: '每周工作记录', icon: Calendar, test: 'note-weekly' })
+  // 笔记放在员工日志之前：它属于「我的」一类，与下属数据无关，
+  // 这样非管理员（看不到员工日志）看到的顺序也不会跳变。
+  items.push({ name: 'Notebook', label: '笔记', icon: Notebook, test: 'note-notebook' })
   if (auth.user?.managerCanReadSubordinate) {
     items.push({ name: 'NoteSubordinate', label: '员工日志', icon: User, test: 'note-subordinate' })
     items.push({

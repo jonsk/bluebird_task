@@ -41,9 +41,55 @@ const CONTENT_LIMIT = 20000
 /** 停止输入多久后自动保存（毫秒） */
 const AUTO_SAVE_DELAY = 1200
 
+/**
+ * 后端端点契约：把本组件从「工作日志专用」解耦成「通用富文本资源编辑器」。
+ *
+ * <p>默认值即工作日志的现有行为（DAY/WEEK 调用方一行不用改）；自由笔记
+ * （NotebookView）传入自己的实现即可复用整套编辑/自动保存/附件能力。
+ *
+ * <p>只注入 4 个数据面调用——附件节点存的是后端返回的 URL 字符串，
+ * 不认 noteId，因此换端点后图片/附件仍然可用。
+ */
+export interface NoteEditorEndpoints {
+  /** 读详情（编辑态） */
+  load: (id: number) => Promise<NoteDetailVO>
+  /** 首次落库（新建态） */
+  create: (content: string) => Promise<NoteDetailVO>
+  /** 后续保存 */
+  update: (id: number, content: string, version?: number) => Promise<NoteDetailVO>
+  /** 绑定附件，返回附件的预览/下载地址与元信息（图片插入与附件卡片共用） */
+  bind: (id: number, attachmentId: number) => Promise<BoundAttachment>
+}
+
+/** `bind` 的返回：图片只用两个 URL，附件卡片还要元信息。 */
+export interface BoundAttachment {
+  attachmentId?: number
+  fileName?: string
+  size?: number
+  contentType?: string | null
+  previewUrl?: string
+  downloadUrl?: string
+}
+
+/** 工作日志默认端点（DAY/WEEK 共用；WEEK 的「一周一条」幂等由后端 `POST /notes/weekly` 兜底）。 */
+function defaultEndpoints(): NoteEditorEndpoints {
+  return {
+    load: getNote,
+    create: (content) =>
+      props.period === 'WEEK' ? createWeeklyNote({ content }) : createNote({ content }),
+    update: (id, content, version) => updateNote(id, { content, version }),
+    bind: (id, attachmentId) => bindAttachment(id, { attachmentId }),
+  }
+}
+
 const props = withDefaults(
   defineProps<{
     noteId?: number | null
+    /**
+     * 端点覆盖：不传 = 工作日志（`/notes`）；自由笔记传自己的 `/note-pages` 实现。
+     * 见 {@link NoteEditorEndpoints}。
+     */
+    endpoints?: NoteEditorEndpoints | null
     initial?: { content?: string } | null
     /**
      * 字段级可编辑性（后端 `fieldPermissions` 原样透传：content）。
@@ -59,12 +105,24 @@ const props = withDefaults(
     compact?: boolean
     /**
      * 周期：DAY = 工作日志（新建预置当天日期标题）；WEEK = 每周工作记录
-     * （新建预置 7 个日期标题，首次落库走 `POST /notes/weekly`，一周一条由后端兜底）。
+     * （新建预置 7 个日期标题，首次落库走 `POST /notes/weekly`，一周一条由后端兜底）；
+     * NOTE = 自由笔记（正文留空，走注入的 endpoints）。
      */
-    period?: NotePeriod
+    period?: NotePeriod | 'NOTE'
   }>(),
-  { noteId: null, initial: null, fieldPermissions: () => ({}), closable: false, compact: false, period: 'DAY' },
+  {
+    noteId: null,
+    endpoints: null,
+    initial: null,
+    fieldPermissions: () => ({}),
+    closable: false,
+    compact: false,
+    period: 'DAY',
+  },
 )
+
+/** 实际使用的端点：注入优先，否则回落工作日志默认实现。 */
+const endpoints = computed<NoteEditorEndpoints>(() => props.endpoints ?? defaultEndpoints())
 
 /**
  * 字段是否可编辑：
@@ -146,7 +204,11 @@ let hydrating = false
 const editor = useEditor({
   content: '<p></p>',
   editable: canEditContent.value,
-  extensions: buildNoteExtensions({ mode: 'editor' }),
+  extensions: buildNoteExtensions({
+    mode: 'editor',
+    // 笔记复用同一套 schema，但不注册「引用工作日志」的链接点击扩展
+    variant: props.period === 'NOTE' ? 'notebook' : 'note',
+  }),
   editorProps: {
     attributes: {
       class: 'note-prose note-editor__prose',
@@ -262,7 +324,7 @@ async function loadDetail(): Promise<void> {
   status.value = 'idle'
   errorMessage.value = ''
   try {
-    const d = await getNote(props.noteId)
+    const d = await endpoints.value.load(props.noteId)
     if (token !== loadToken) return
     content.value = d.content ?? ''
     if (containsDangerousRichText(d.content ?? '')) {
@@ -307,8 +369,9 @@ function applyNewDefaults(): void {
   lastSaved.value = initial ? content.value : ''
 }
 
-/** 新建态默认正文：日日志一行当天日期；周记录 7 个日期标题（与后端 weekTemplate 同格式）。 */
+/** 新建态默认正文：日日志一行当天日期；周记录 7 个日期标题；笔记留空（不预置任何标题）。 */
 function defaultDraft(): string {
+  if (props.period === 'NOTE') return '<p></p>'
   if (props.period === 'WEEK') {
     return weekTemplateHtml(todayWeekStart())
   }
@@ -402,16 +465,15 @@ async function saveNow(): Promise<void> {
 
   saving = (async () => {
     try {
+      const api = endpoints.value
       let detail: NoteDetailVO = created
-        ? props.period === 'WEEK'
-          ? await createWeeklyNote({ content: value })
-          : await createNote({ content: value })
-        : await updateNote(id, { content: value, version: currentVersion.value })
+        ? await api.create(value)
+        : await api.update(id, value, currentVersion.value)
 
       if (created && props.period === 'WEEK' && detail.content != null && detail.content !== value) {
         // 该周已有记录（另一标签页/另一台设备先建了）：以本地这次输入为准覆盖，
         // 避免「返回已有记录」让用户以为保存成功、实际写的是旧内容。
-        detail = await updateNote(Number(detail.id), { content: value, version: detail.version })
+        detail = await api.update(Number(detail.id), value, detail.version)
       }
 
       if (created) createdId.value = Number(detail.id)
@@ -513,7 +575,7 @@ async function uploadImages(files: File[]): Promise<void> {
     }
     try {
       const vo = await uploadFile(file)
-      const att = await bindAttachment(noteId, { attachmentId: Number(vo.id) })
+      const att = await endpoints.value.bind(noteId, Number(vo.id))
       const url = att.previewUrl || att.downloadUrl
       if (url) {
         editor.value?.chain().focus().setImage({ src: url, alt: file.name }).run()
@@ -554,7 +616,7 @@ async function uploadAttachments(files: File[]): Promise<void> {
     }
     try {
       const vo = await uploadFile(file)
-      const att = await bindAttachment(noteId, { attachmentId: Number(vo.id) })
+      const att = await endpoints.value.bind(noteId, Number(vo.id))
       editor.value
         ?.chain()
         .focus()
