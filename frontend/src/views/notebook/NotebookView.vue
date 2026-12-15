@@ -508,7 +508,6 @@ onMounted(async () => {
                     <span class="nb-card__title">{{ item.title }}</span>
                     <span class="nb-card__time">{{ formatUpdated(item.updatedAt) }}</span>
                   </div>
-                  <div class="nb-card__summary">{{ item.summary || '空笔记' }}</div>
                 </div>
 
                 <div v-if="!listLoading && !pages.length" class="nb-list__empty">
@@ -577,7 +576,6 @@ onMounted(async () => {
           @click="openSearchResult(item)"
         >
           <div class="nb-search-result__title">{{ item.title }}</div>
-          <div class="nb-search-result__summary">{{ item.summary }}</div>
         </div>
         <BbEmpty
           v-if="!searchLoading && !searchResults.length"
@@ -758,14 +756,6 @@ onMounted(async () => {
   font-size: 11px;
   color: var(--bb-text-muted);
 }
-.nb-card__summary {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--bb-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .nb-list__empty {
   padding: 24px 8px;
   text-align: center;
@@ -898,14 +888,6 @@ onMounted(async () => {
 .nb-search-result__title {
   font-size: 13px;
   color: var(--bb-text-secondary);
-}
-.nb-search-result__summary {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--bb-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>
 
