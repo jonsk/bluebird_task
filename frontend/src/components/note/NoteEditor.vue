@@ -253,11 +253,17 @@ const editor = useEditor({
     content.value = ed.getHTML()
     if (hydrating) return
     if (content.value === lastSaved.value) {
-      if (status.value !== 'error') status.value = 'idle'
+      status.value = 'idle'
       return
     }
-    if (status.value !== 'error') status.value = 'idle'
+    // 用户继续输入即视为「重新开始」：上一次的失败提示必须立刻消失，
+    // 否则右上角会一直挂着「数据版本冲突，点击重试」，看起来像永远保存不上。
+    status.value = 'idle'
     scheduleSave()
+  },
+  // 输入即消除错误态（点、选、拖选等不一定触发 onUpdate）
+  onSelectionUpdate: () => {
+    if (status.value === 'error') status.value = 'idle'
   },
 })
 
@@ -386,6 +392,16 @@ function init(): void {
 watch(
   () => props.noteId,
   () => {
+    // 切到另一条记录时立即作废上一条的乐观锁版本与基线：
+    // loadDetail 是异步的，在它回来之前若发生自动保存，
+    // 会拿上一条的 version 去更新这一条 → 必然 10006。
+    currentVersion.value = undefined
+    lastSaved.value = ''
+    createdId.value = null
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
     if (isEdit.value) void loadDetail()
     else applyNewDefaults()
   },
@@ -435,9 +451,18 @@ function scheduleSave(): void {
   }, AUTO_SAVE_DELAY)
 }
 
+/** 保存串行队列：保证同一时刻只有一个保存请求在飞（见 saveNow 的说明）。 */
+let pending: Promise<void> = Promise.resolve()
+
 /**
  * 立即保存。新建态首次保存会 create，之后（以及编辑态）走 update。
  * 失败的草稿留在编辑器里不丢，状态行给「保存失败，点击重试」。
+ *
+ * <p><b>互斥必须是同步的</b>：本函数是 async，`await` 之前的代码同步执行，
+ * 但「等上一个保存」再「读取 version 并发请求」之间若出现间隙，
+ * 两个并发调用（自动保存定时器 + Ctrl+S + 宿主切换前 saveNow）
+ * 会同时读到同一个 version 发出两次 UPDATE，第二次必然被乐观锁判成
+ * 「数据版本冲突（10006）」。这里用同步占位 `pending` 把并发调用串行化。
  */
 async function saveNow(): Promise<void> {
   if (saveTimer) {
@@ -445,10 +470,23 @@ async function saveNow(): Promise<void> {
     saveTimer = undefined
   }
   if (!canEditContent.value) return
-  if (saving) await saving
+  // 串行化：后来者排队等前一个保存结束，再基于**新的** version 保存
+  pending = pending.then(() => performSave())
+  return pending
+}
 
+/** 真正的保存动作；由 {@link saveNow} 保证同一时刻只有一个在跑。 */
+async function performSave(): Promise<void> {
   const value = readValue()
-  if (value === lastSaved.value) return
+  if (value === lastSaved.value) {
+    // 没有待保存内容：若此前停在错误态（如上一次版本冲突其实已经写入成功），
+    // 点「重试」必须能把这条提示清掉，否则会一直挂着、看起来点了没反应。
+    if (status.value === 'error') {
+      status.value = 'idle'
+      errorMessage.value = ''
+    }
+    return
+  }
   if (isBlankHtml(value)) return
   if (visibleLength(value) > CONTENT_LIMIT) {
     status.value = 'error'
