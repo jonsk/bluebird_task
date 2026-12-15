@@ -1,21 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Notebook as NotebookIcon, Plus, Search } from '@element-plus/icons-vue'
+import { Delete, MoreFilled, Notebook as NotebookIcon, Plus, Search } from '@element-plus/icons-vue'
 import BbPageHeader from '@/components/bb/BbPageHeader.vue'
 import NoteEditor from '@/components/note/NoteEditor.vue'
 import BbEmpty from '@/components/bb/BbEmpty.vue'
 import {
   bindNotePageAttachment,
   createNotePage,
-  createNotebook,
   deleteNotePage,
   deleteNotebook,
   getNotePage,
   listNotePages,
   searchNotePages,
   updateNotePage,
+  updateNotebook,
 } from '@/api/notebook'
 import { BizError, HttpError } from '@/api/http'
 import { useNotebookStore } from '@/stores/notebook'
@@ -48,32 +48,51 @@ const store = useNotebookStore()
 const title = computed(() => (route.meta.title as string) || '笔记')
 const headerDate = formatHeaderDate()
 
-/* ==================== 左栏：笔记本 ==================== */
+/* ==================== 当前笔记本 ==================== */
 
 const activeBookId = ref<number | null>(null)
-const creatingBook = ref(false)
 
 const activeBook = computed(
   () => store.notebooks.find((b) => b.id === activeBookId.value) ?? null,
 )
 
+/**
+ * 切到某本（**不含导航**）：只负责加载数据。
+ *
+ * <p>选本动作由左侧导航的 URL 驱动，页面通过 watch(route.query.book) 响应，
+ * 因此这里不再 `syncUrl()`，避免和导航形成双向写。
+ */
 async function openBook(id: number): Promise<void> {
+  if (activeBookId.value === id) return
   await saveCurrent()
   activeBookId.value = id
   pageNo.value = 1
   keyword.value = ''
   // 切本时清空选中笔记：右栏回空态，避免显示上一本的内容
   activePageId.value = null
+  editing.value = null
   await loadPages()
-  syncUrl()
 }
 
-async function createBook(): Promise<void> {
+/**
+ * 页头「⋯」菜单：笔记本本身的操作。
+ *
+ * <p>新建笔记本已移到左侧导航（`BbFilterRail`），这里只剩重命名与删除。
+ */
+function onBookCommand(command: string): void {
+  if (command === 'rename') void renameBook()
+  else if (command === 'delete') void removeBook()
+}
+
+async function renameBook(): Promise<void> {
+  const book = activeBook.value
+  if (!book) return
   let name = ''
   try {
-    const result = await ElMessageBox.prompt('笔记本名称', '新建笔记本', {
-      confirmButtonText: '创建',
+    const result = await ElMessageBox.prompt('笔记本名称', '重命名笔记本', {
+      confirmButtonText: '保存',
       cancelButtonText: '取消',
+      inputValue: book.name,
       inputPattern: /\S/,
       inputErrorMessage: '名称不能为空',
       inputValidator: (v: string) => (v && v.trim().length <= 50 ? true : '名称需为 1-50 字'),
@@ -82,16 +101,12 @@ async function createBook(): Promise<void> {
   } catch {
     return // 用户取消
   }
-  creatingBook.value = true
   try {
-    const book = await createNotebook({ name })
-    store.upsertLocal(book)
-    await openBook(book.id)
-    ElMessage.success('已创建笔记本')
+    const updated = await updateNotebook(book.id, { name })
+    store.upsertLocal(updated)
+    ElMessage.success('已重命名')
   } catch (e) {
-    ElMessage.error(errorText(e, '创建笔记本失败'))
-  } finally {
-    creatingBook.value = false
+    ElMessage.error(errorText(e, '重命名失败'))
   }
 }
 
@@ -110,11 +125,17 @@ async function removeBook(): Promise<void> {
   try {
     await deleteNotebook(book.id)
     store.removeLocal(book.id)
-    activeBookId.value = null
+    // 删完自动落到剩下的第一本；一本不剩就回空态
+    const next = store.notebooks[0]?.id ?? null
     activePageId.value = null
     pages.value = []
     pageTotal.value = 0
-    syncUrl()
+    if (next != null) {
+      await openBook(next)
+    } else {
+      activeBookId.value = null
+      syncUrl()
+    }
     ElMessage.success('已删除笔记本')
   } catch (e) {
     ElMessage.error(errorText(e, '删除笔记本失败'))
@@ -205,6 +226,18 @@ const pageEndpoints: NoteEditorEndpoints = {
   },
 }
 
+/** 用户点击列表卡片：改 URL，由 watch(route.query.page) 驱动加载。 */
+function selectPage(id: number): void {
+  if (activePageId.value === id) return
+  void router.push({ name: 'Notebook', query: { ...route.query, page: String(id) } })
+}
+
+/**
+ * 打开某篇笔记（**只加载数据，不写 URL**）。
+ *
+ * <p>写 URL 由调用方负责：导航/点击列表会改 query，`watch(route.query.page)`
+ * 再驱动这里；若这里也写回 query，就形成双向写（虽有幂等守卫不致命，但易混淆）。
+ */
 async function openPage(id: number): Promise<void> {
   if (activePageId.value === id) return
   await saveCurrent()
@@ -212,7 +245,6 @@ async function openPage(id: number): Promise<void> {
   try {
     editing.value = await getNotePage(id)
     activePageId.value = id
-    syncUrl()
   } catch (e) {
     ElMessage.error(errorText(e, '笔记加载失败'))
   } finally {
@@ -313,22 +345,20 @@ async function runGlobalSearch(): Promise<void> {
 }
 
 /** 从搜索结果跳到所属笔记本并打开该笔记。 */
+/**
+ * 从搜索结果跳到所属笔记本并打开该笔记。
+ *
+ * <p>只写 URL（book + page 一次给全），加载交给两个 watch 统一处理，
+ * 避免这里手动改 activeBookId/activePageId 与 watch 抢同一份状态。
+ */
 async function openSearchResult(item: NotePageBrief): Promise<void> {
   try {
     const detail = await getNotePage(item.id)
-    const bookId = Number(detail.notebookId)
-    if (activeBookId.value !== bookId) {
-      activeBookId.value = bookId
-      pageNo.value = 1
-      keyword.value = ''
-      pages.value = []
-      pageTotal.value = 0
-      await loadPages()
-    }
-    editing.value = detail
-    activePageId.value = item.id
     searching.value = false
-    syncUrl()
+    await router.push({
+      name: 'Notebook',
+      query: { book: String(detail.notebookId), page: String(item.id) },
+    })
   } catch (e) {
     ElMessage.error(errorText(e, '打开笔记失败'))
   }
@@ -366,23 +396,54 @@ function formatUpdated(at?: string | null): string {
 
 watch(keyword, () => onKeywordChange())
 
-onMounted(async () => {
-  await store.refresh()
-  const q = route.query
-  const bookFromUrl = q.book ? Number(q.book) : null
-  const pageFromUrl = q.page ? Number(q.page) : null
-  const target =
-    bookFromUrl != null && store.notebooks.some((b) => b.id === bookFromUrl)
-      ? bookFromUrl
-      : (store.notebooks[0]?.id ?? null)
-  if (target != null) {
-    activeBookId.value = target
-    await loadPages()
-  }
-  if (pageFromUrl != null) {
-    await openPage(pageFromUrl)
-  }
-})
+/**
+ * 选中笔记本：URL 是唯一事实来源（左侧导航点选 → 改 query → 这里响应）。
+ *
+ * <p>`immediate` 同时承担首屏初始化：带了合法 `?book=` 就用它，
+ * 否则默认落到第一本（产品确认的默认行为）。
+ */
+watch(
+  () => route.query.book,
+  async (raw) => {
+    if (!store.loaded) await store.refresh()
+    const fromUrl = raw != null && raw !== '' ? Number(raw) : null
+    const target =
+      fromUrl != null && store.notebooks.some((b) => b.id === fromUrl)
+        ? fromUrl
+        : (store.notebooks[0]?.id ?? null)
+    if (target == null) {
+      activeBookId.value = null
+      pages.value = []
+      pageTotal.value = 0
+      return
+    }
+    // 默认落到第一本时把 URL 补上，刷新/分享后能回到同一本
+    if (fromUrl !== target) {
+      void router.replace({ name: 'Notebook', query: { ...route.query, book: String(target) } })
+    }
+    await openBook(target)
+  },
+  { immediate: true },
+)
+
+/** 选中笔记：同样由 URL 驱动（`?page=`），刷新可回到同一篇。 */
+watch(
+  () => route.query.page,
+  async (raw) => {
+    const id = raw != null && raw !== '' ? Number(raw) : null
+    if (id == null) {
+      // 切本时导航会去掉 page，这里同步清空编辑区
+      if (activePageId.value != null) {
+        activePageId.value = null
+        editing.value = null
+      }
+      return
+    }
+    if (activePageId.value === id) return
+    await openPage(id)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -429,53 +490,27 @@ onMounted(async () => {
                 已保存 {{ editorRef.savedAt }}
               </span>
             </span>
+            <!-- 笔记本本身的操作：列表已提到导航，重命名/删除收到这里 -->
+            <el-dropdown
+              v-if="activeBook"
+              trigger="click"
+              data-test="nb-book-menu"
+              @command="onBookCommand"
+            >
+              <el-button text size="small" :icon="MoreFilled" aria-label="笔记本操作" />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                  <el-dropdown-item command="delete" divided>删除笔记本</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </BbPageHeader>
 
         <section class="right-box-bottom">
           <div class="nb-page">
-            <!-- 左：笔记本 -->
-            <aside class="nb-rail" data-test="nb-rail">
-              <div class="nb-rail__head">
-                <span class="nb-rail__title">笔记本</span>
-                <el-tooltip content="新建笔记本" placement="right">
-                  <el-button
-                    class="nb-rail__add"
-                    circle
-                    size="small"
-                    :icon="Plus"
-                    :loading="creatingBook"
-                    aria-label="新建笔记本"
-                    data-test="nb-create-book"
-                    @click="createBook"
-                  />
-                </el-tooltip>
-              </div>
-              <div
-                v-for="book in store.notebooks"
-                :key="book.id"
-                class="nb-rail__item"
-                :class="{ 'is-active': book.id === activeBookId }"
-                :data-test="`nb-book-${book.id}`"
-                @click="openBook(book.id)"
-              >
-                <span class="nb-rail__name">{{ book.name }}</span>
-                <span class="nb-rail__count">{{ book.pageCount }}</span>
-                <el-icon
-                  v-if="book.id === activeBookId"
-                  class="nb-rail__del"
-                  data-test="nb-delete-book"
-                  @click.stop="removeBook"
-                >
-                  <Delete />
-                </el-icon>
-              </div>
-              <div v-if="!store.loading && !store.notebooks.length" class="nb-rail__empty">
-                还没有笔记本，点 + 新建
-              </div>
-            </aside>
-
-            <!-- 中：笔记列表 -->
+            <!-- 左侧笔记本列表已提升为导航层级（BbFilterRail），这里只剩列表 + 编辑器两栏 -->
             <section class="nb-list" data-test="nb-list">
               <div class="nb-list__head">
                 <span class="nb-list__title">
@@ -502,7 +537,7 @@ onMounted(async () => {
                   class="nb-card"
                   :class="{ 'is-active': item.id === activePageId }"
                   :data-test="`nb-page-${item.id}`"
-                  @click="openPage(item.id)"
+                  @click="selectPage(item.id)"
                 >
                   <div class="nb-card__row">
                     <span class="nb-card__title">{{ item.title }}</span>
@@ -614,82 +649,13 @@ onMounted(async () => {
   overflow: hidden;
 }
 
-/* 三栏：笔记本 160px ＋ 列表 260px ＋ 编辑器自适应 */
+/* 两栏：列表 260px ＋ 编辑器自适应（笔记本列表已移到左侧导航） */
 .nb-page {
   height: 100%;
   display: flex;
   min-height: 0;
   padding: 0 var(--bb-page-padding) 0 0;
   box-sizing: border-box;
-}
-.nb-rail {
-  flex: 0 0 160px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 8px 16px;
-  box-sizing: border-box;
-  border-right: 1px solid var(--el-border-color-lighter);
-}
-.nb-rail__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  padding: 0 2px;
-}
-.nb-rail__title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--bb-text-secondary);
-}
-.nb-rail__add {
-  flex: 0 0 auto;
-}
-.nb-rail__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--bb-radius-sm);
-  font-size: 13px;
-  color: var(--bb-text-secondary);
-  cursor: pointer;
-  user-select: none;
-}
-.nb-rail__item:hover {
-  background: var(--el-fill-color-light);
-}
-.nb-rail__item.is-active {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-  font-weight: 500;
-}
-.nb-rail__name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nb-rail__count {
-  flex: 0 0 auto;
-  font-size: 12px;
-  color: var(--bb-text-muted);
-}
-.nb-rail__del {
-  flex: 0 0 auto;
-  font-size: 13px;
-  color: var(--bb-text-muted);
-}
-.nb-rail__del:hover {
-  color: var(--el-color-danger);
-}
-.nb-rail__empty {
-  padding: 8px 4px;
-  font-size: 12px;
-  color: var(--bb-text-muted);
 }
 
 .nb-list {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -24,8 +24,10 @@ import {
 import { useAppStore, type ThemeKey } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useMenuStore } from '@/stores/menu'
+import { useNotebookStore } from '@/stores/notebook'
 import { useTaskStore } from '@/stores/task'
 import { notifyNavSelect } from '@/composables/useNavReload'
+import { createNotebook } from '@/api/notebook'
 import type { Menu } from '@/api/menu'
 import { logoutEverywhere } from '@/utils/logout'
 
@@ -68,9 +70,6 @@ const noteNavItems = computed<
     { name: 'NoteHome', label: '每日工作记录', icon: Notebook, test: 'note-mine' },
   ]
   items.push({ name: 'WeeklyNoteHome', label: '每周工作记录', icon: Calendar, test: 'note-weekly' })
-  // 笔记放在员工日志之前：它属于「我的」一类，与下属数据无关，
-  // 这样非管理员（看不到员工日志）看到的顺序也不会跳变。
-  items.push({ name: 'Notebook', label: '笔记', icon: Notebook, test: 'note-notebook' })
   if (auth.user?.managerCanReadSubordinate) {
     items.push({ name: 'NoteSubordinate', label: '员工日志', icon: User, test: 'note-subordinate' })
     items.push({
@@ -84,6 +83,89 @@ const noteNavItems = computed<
   items.push({ name: 'WeeklyReport', label: 'AI周工作总结', icon: Document, test: 'note-weekly-report' })
   return items
 })
+
+/* ==================== 笔记本（笔记模块的一级入口） ==================== */
+
+/**
+ * 笔记本直接渲染在左侧导航里，取代原来的「笔记」菜单项。
+ *
+ * - 只在 note 模块显示（与「每日/每周工作记录」同组），因此也只有进过日志模块才会拉列表；
+ * - 数据直接读 notebook store，进过一次后切页面不再重复请求（`loaded` 守卫）；
+ * - 折叠状态独立持久化，和 task/note 分组折叠互不影响。
+ */
+const notebookStore = useNotebookStore()
+const BOOKS_COLLAPSE_KEY = 'bb.filter-rail.books.collapsed'
+const booksCollapsed = ref(false)
+
+function restoreBooksCollapse(): void {
+  try {
+    booksCollapsed.value = localStorage.getItem(BOOKS_COLLAPSE_KEY) === '1'
+  } catch {
+    booksCollapsed.value = false
+  }
+}
+function toggleBooks(): void {
+  booksCollapsed.value = !booksCollapsed.value
+  try {
+    localStorage.setItem(BOOKS_COLLAPSE_KEY, booksCollapsed.value ? '1' : '0')
+  } catch {
+    /* localStorage 不可用时仅内存态 */
+  }
+}
+restoreBooksCollapse()
+
+/**
+ * 懒加载笔记本列表：挂载后按需请求一次。
+ *
+ * <p>不按 `module === 'note'` 判断：任务模块下「工作日志」整组默认是展开的
+ * （`restoreCollapse` 只对**当前**模块读自己的折叠键），用户同样看得到笔记本分组。
+ * 若只对 note 模块加载，任务页就会看到「有分组但列表为空」。
+ *
+ * <p>用 `onMounted` 而不是 watch store 状态：watch 依赖 store 字段会在
+ * mock/失败的 refresh 下反复触发（`loaded` 不翻转就无限请求）。
+ */
+onMounted(() => {
+  if (!notebookStore.loaded && !notebookStore.loading) void notebookStore.refresh()
+})
+
+/** 当前高亮：路由在笔记页且 query.book 与本条一致。 */
+function isActiveBook(id: number): boolean {
+  return currentName.value === 'Notebook' && Number(route.query.book) === id
+}
+
+/** 点笔记本：切到笔记页并打开这一本（同页切换只改 query，不重挂组件）。 */
+function openBook(id: number): void {
+  taskStore.setMenuFilter(null)
+  notifyNavSelect('Notebook')
+  // 只保留 book：切本时不带 page，避免沿用上一本的笔记 id
+  void router.push({ name: 'Notebook', query: { book: String(id) } })
+}
+
+/** 新建笔记本：建完立刻出现在导航里，并直接跳进去。 */
+async function createBook(): Promise<void> {
+  let name = ''
+  try {
+    const result = await ElMessageBox.prompt('笔记本名称', '新建笔记本', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputPattern: /\S/,
+      inputErrorMessage: '名称不能为空',
+      inputValidator: (v: string) => (v && v.trim().length <= 50 ? true : '名称需为 1-50 字'),
+    })
+    name = (result.value || '').trim()
+  } catch {
+    return // 用户取消
+  }
+  try {
+    const book = await createNotebook({ name })
+    notebookStore.upsertLocal(book)
+    openBook(book.id)
+    ElMessage.success('已创建笔记本')
+  } catch (e) {
+    const msg = e instanceof Error && e.message ? e.message : '创建笔记本失败'
+    ElMessage.error(msg)
+  }
+}
 
 /** 分组折叠：分组级持久化，首访按"当前模块展开、另一模块收起"。 */
 const COLLAPSE_KEY = (m: 'task' | 'note') => `bb.filter-rail.${m}.collapsed`
@@ -370,20 +452,56 @@ function onThemeCommand(command: string | number | object): void {
           </div>
 
           <ul v-show="!collapsed.note" class="main-tabs-left-top">
-            <li v-for="item in noteNavItems" :key="item.name">
-              <div
-                class="tabs-item"
-                :data-test="`nav-${item.test}`"
-                :class="{ 'item-active': currentName === item.name }"
-                @click="goView(item.name)"
-              >
-                <div class="tabs-item-left">
-                  <el-icon class="t-i-l-icon"><component :is="item.icon" /></el-icon>
-                  <span class="t-i-l-text">{{ item.label }}</span>
+            <template v-for="item in noteNavItems" :key="item.name">
+              <!-- 笔记本：插在「每周工作记录」之后、「AI周工作总结」之前 -->
+              <li v-if="item.name === 'WeeklyReport'" class="rail-books" data-test="nav-books-group">
+                <div class="rail-books__head" data-test="nav-books-head" @click="toggleBooks">
+                  <el-icon class="rail-books__caret">
+                    <component :is="booksCollapsed ? ArrowRight : ArrowDown" />
+                  </el-icon>
+                  <span class="rail-books__title">笔记本</span>
+                  <el-button
+                    class="rail-books__add"
+                    circle
+                    size="small"
+                    :icon="Plus"
+                    aria-label="新建笔记本"
+                    data-test="nav-create-book"
+                    @click.stop="createBook"
+                  />
                 </div>
-                <div class="tabs-item-right"></div>
-              </div>
-            </li>
+                <div v-show="!booksCollapsed" class="rail-books__list">
+                  <div
+                    v-for="book in notebookStore.notebooks"
+                    :key="book.id"
+                    class="rail-books__item"
+                    :class="{ 'is-active': isActiveBook(book.id) }"
+                    :data-test="`nav-book-${book.id}`"
+                    @click="openBook(book.id)"
+                  >
+                    <span class="rail-books__name">{{ book.name }}</span>
+                    <span class="rail-books__count">{{ book.pageCount }}</span>
+                  </div>
+                  <div v-if="!notebookStore.notebooks.length" class="rail-books__empty">
+                    还没有笔记本
+                  </div>
+                </div>
+              </li>
+              <li>
+                <div
+                  class="tabs-item"
+                  :data-test="`nav-${item.test}`"
+                  :class="{ 'item-active': currentName === item.name }"
+                  @click="goView(item.name)"
+                >
+                  <div class="tabs-item-left">
+                    <el-icon class="t-i-l-icon"><component :is="item.icon" /></el-icon>
+                    <span class="t-i-l-text">{{ item.label }}</span>
+                  </div>
+                  <div class="tabs-item-right"></div>
+                </div>
+              </li>
+            </template>
           </ul>
         </div>
       </div>
@@ -527,6 +645,86 @@ function onThemeCommand(command: string | number | object): void {
 }
 .nav-group__caret {
   font-size: 12px;
+}
+
+/* ==================== 笔记本分组（导航内的一级入口） ==================== */
+.rail-books {
+  list-style: none;
+}
+.rail-books__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--bb-row-height);
+  padding: 0 10px 0 20px;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  color: var(--bb-text-secondary);
+}
+.rail-books__head:hover {
+  background: var(--el-fill-color-light);
+}
+.rail-books__caret {
+  font-size: 12px;
+  color: var(--bb-text-muted);
+}
+.rail-books__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-books__add {
+  flex: 0 0 auto;
+  height: 20px;
+  width: 20px;
+}
+.rail-books__list {
+  padding-bottom: 4px;
+}
+/* 缩进一层，与日志菜单项区分层级 */
+.rail-books__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--bb-row-height) - 4px);
+  padding: 0 10px 0 36px;
+  box-sizing: border-box;
+  font-size: 13px;
+  color: var(--bb-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.rail-books__item:hover {
+  background: var(--el-fill-color-light);
+}
+.rail-books__item.is-active {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-weight: 500;
+}
+.rail-books__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-books__count {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--bb-text-muted);
+}
+.rail-books__item.is-active .rail-books__count {
+  color: var(--el-color-primary);
+}
+.rail-books__empty {
+  padding: 4px 10px 4px 36px;
+  font-size: 12px;
+  color: var(--bb-text-muted);
 }
 .tabs-item {
   display: flex;
