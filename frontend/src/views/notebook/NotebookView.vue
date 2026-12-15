@@ -510,7 +510,41 @@ watch(
 
         <section class="right-box-bottom">
           <div class="nb-page">
-            <!-- 左侧笔记本列表已提升为导航层级（BbFilterRail），这里只剩列表 + 编辑器两栏 -->
+            <!-- 左侧笔记本列表已提升为导航层级（BbFilterRail），这里只剩「编辑器 + 笔记列表」两栏。
+                 编辑器在左占视觉主导、列表在右当索引导航。 -->
+            <section class="nb-editor" data-test="nb-editor">
+              <div v-if="editing || draftKey" class="nb-editor__bar">
+                <span class="nb-editor__title">{{ editing?.title || '新建笔记' }}</span>
+                <el-button
+                  v-if="activePageId != null"
+                  text
+                  size="small"
+                  :icon="Delete"
+                  data-test="nb-delete-page"
+                  @click="removeCurrentPage"
+                >
+                  删除
+                </el-button>
+              </div>
+
+              <div v-loading="detailLoading" class="nb-editor__body">
+                <NoteEditor
+                  v-if="activePageId != null || draftKey"
+                  :key="activePageId ?? `draft-${draftKey}`"
+                  ref="editorRef"
+                  :note-id="activePageId"
+                  :endpoints="pageEndpoints"
+                  period="NOTE"
+                  compact
+                  @saved="onEditorSaved"
+                />
+                <div v-else class="nb-editor__placeholder">
+                  <BbEmpty description="从右侧选择一篇笔记，或新建一篇" :image-size="72" />
+                </div>
+              </div>
+            </section>
+
+            <!-- 右：笔记列表 -->
             <section class="nb-list" data-test="nb-list">
               <div class="nb-list__head">
                 <span class="nb-list__title">
@@ -561,39 +595,6 @@ watch(
                   hide-on-single-page
                   @current-change="onPageChange"
                 />
-              </div>
-            </section>
-
-            <!-- 右：编辑器 -->
-            <section class="nb-editor" data-test="nb-editor">
-              <div v-if="editing || draftKey" class="nb-editor__bar">
-                <span class="nb-editor__title">{{ editing?.title || '新建笔记' }}</span>
-                <el-button
-                  v-if="activePageId != null"
-                  text
-                  size="small"
-                  :icon="Delete"
-                  data-test="nb-delete-page"
-                  @click="removeCurrentPage"
-                >
-                  删除
-                </el-button>
-              </div>
-
-              <div v-loading="detailLoading" class="nb-editor__body">
-                <NoteEditor
-                  v-if="activePageId != null || draftKey"
-                  :key="activePageId ?? `draft-${draftKey}`"
-                  ref="editorRef"
-                  :note-id="activePageId"
-                  :endpoints="pageEndpoints"
-                  period="NOTE"
-                  compact
-                  @saved="onEditorSaved"
-                />
-                <div v-else class="nb-editor__placeholder">
-                  <BbEmpty description="从左侧选择一篇笔记，或新建一篇" :image-size="72" />
-                </div>
               </div>
             </section>
           </div>
@@ -649,7 +650,7 @@ watch(
   overflow: hidden;
 }
 
-/* 两栏：列表 260px ＋ 编辑器自适应（笔记本列表已移到左侧导航） */
+/* 两栏：编辑器自适应在左、笔记列表 260px 在右（笔记本列表已移到左侧导航） */
 .nb-page {
   height: 100%;
   display: flex;
@@ -663,7 +664,8 @@ watch(
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--el-border-color-lighter);
+  /* 列表在右侧：分隔线画在左边缘 */
+  border-left: 1px solid var(--el-border-color-lighter);
 }
 .nb-list__head {
   display: flex;
@@ -742,7 +744,8 @@ watch(
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding-left: 14px;
+  /* 编辑器在左侧：留出与右侧列表的分隔间距 */
+  padding-right: 14px;
 }
 .nb-editor__bar {
   flex: 0 0 auto;
