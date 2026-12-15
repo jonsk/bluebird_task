@@ -308,11 +308,20 @@ async function saveCurrent(): Promise<void> {
   }
 }
 
-async function removeCurrentPage(): Promise<void> {
-  const id = activePageId.value
-  if (id == null) return
+/**
+ * 删除指定笔记（列表项上的 × 调用）。
+ *
+ * <p>删除前先 `saveCurrent()`：用户可能刚改了正文、自动保存还在 1.2s 延时里，
+ * 直接删会把未保存的改动一起丢掉（尤其删的是「别的」那条时，当前编辑内容更应保住）。
+ *
+ * <p>删完按两种情况收尾：
+ * - 删的是**当前打开**的那条 → 清空编辑区，并自动落到剩下第一条；
+ * - 删的是别的那条 → 当前编辑内容与选中状态都不动，只刷新列表。
+ */
+async function removePageById(id: number): Promise<void> {
+  const isCurrent = activePageId.value === id
   try {
-    await ElMessageBox.confirm('删除这篇笔记？', '删除笔记', {
+    await ElMessageBox.confirm('删除这篇笔记？删除后无法恢复。', '删除笔记', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -321,12 +330,28 @@ async function removeCurrentPage(): Promise<void> {
     return
   }
   try {
+    await saveCurrent()
     await deleteNotePage(id)
     if (activeBookId.value != null) store.bumpCount(activeBookId.value, -1)
-    activePageId.value = null
-    editing.value = null
-    syncUrl()
+    if (isCurrent) {
+      // 当前这条被删了：先清空，避免编辑器停留在已不存在的记录上
+      activePageId.value = null
+      editing.value = null
+      draftKey.value = 0
+      syncUrl()
+    }
     await loadPages()
+    if (isCurrent) {
+      // 落到剩下第一条（没有就保持空态）
+      const first = pages.value[0]
+      if (first?.id != null) {
+        await openPage(first.id)
+        void router.replace({
+          name: 'Notebook',
+          query: { ...route.query, book: String(activeBookId.value), page: String(first.id) },
+        })
+      }
+    }
     ElMessage.success('已删除笔记')
   } catch (e) {
     ElMessage.error(errorText(e, '删除笔记失败'))
@@ -530,20 +555,6 @@ watch(
             <!-- 左侧笔记本列表已提升为导航层级（BbFilterRail），这里只剩「编辑器 + 笔记列表」两栏。
                  编辑器在左占视觉主导、列表在右当索引导航。 -->
             <section class="nb-editor" data-test="nb-editor">
-              <div v-if="editing || draftKey" class="nb-editor__bar">
-                <span class="nb-editor__title">{{ editing?.title || '新建笔记' }}</span>
-                <el-button
-                  v-if="activePageId != null"
-                  text
-                  size="small"
-                  :icon="Delete"
-                  data-test="nb-delete-page"
-                  @click="removeCurrentPage"
-                >
-                  删除
-                </el-button>
-              </div>
-
               <div v-loading="detailLoading" class="nb-editor__body">
                 <NoteEditor
                   v-if="activePageId != null || draftKey"
@@ -593,6 +604,14 @@ watch(
                   <div class="nb-card__row">
                     <span class="nb-card__title">{{ item.title }}</span>
                     <span class="nb-card__time">{{ formatUpdated(item.updatedAt) }}</span>
+                    <el-icon
+                      class="nb-card__del"
+                      data-test="nb-delete-page"
+                      title="删除这篇笔记"
+                      @click.stop="removePageById(item.id)"
+                    >
+                      <Delete />
+                    </el-icon>
                   </div>
                 </div>
 
@@ -741,6 +760,22 @@ watch(
   font-size: 11px;
   color: var(--bb-text-muted);
 }
+/* 删除按钮：常驻但很淡（触屏也能点），悬停变红提示危险 */
+.nb-card__del {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--bb-text-muted);
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 0.15s, color 0.15s;
+}
+.nb-card:hover .nb-card__del,
+.nb-card__del:hover {
+  opacity: 1;
+}
+.nb-card__del:hover {
+  color: var(--el-color-danger);
+}
 .nb-list__empty {
   padding: 24px 8px;
   text-align: center;
@@ -763,22 +798,6 @@ watch(
   flex-direction: column;
   /* 编辑器在左侧：留出与右侧列表的分隔间距 */
   padding-right: 14px;
-}
-.nb-editor__bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0 6px;
-}
-.nb-editor__title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--bb-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .nb-editor__body {
   flex: 1 1 auto;

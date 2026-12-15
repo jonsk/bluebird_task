@@ -166,3 +166,37 @@ describe('NotebookView · 默认打开第一条', () => {
     expect(getNotePage).not.toHaveBeenCalled()
   })
 })
+
+describe('NotebookView · 列表项删除入口', () => {
+  it('编辑器上方不再有标题栏，删除按钮在列表项上', async () => {
+    route.query = { book: '1' }
+    const w = shallowMount(NotebookView, { global: globalStubs })
+    await settle()
+
+    // 旧的编辑器标题栏已移除
+    expect(w.find('.nb-editor__bar').exists()).toBe(false)
+    // 删除入口出现在列表项内部
+    const card = w.find('[data-test^="nb-page-"]')
+    expect(card.exists()).toBe(true)
+    expect(card.find('[data-test="nb-delete-page"]').exists()).toBe(true)
+  })
+
+  it('点列表项的删除图标不会同时触发「打开这篇笔记」', async () => {
+    route.query = { book: '1' }
+    // 模拟用户在确认框点「取消」：Promise reject，删除不执行
+    const { ElMessageBox } = await import('element-plus')
+    ;(ElMessageBox.confirm as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('cancel'),
+    )
+    const w = shallowMount(NotebookView, { global: globalStubs })
+    await settle()
+
+    const before = router.push.mock.calls.length
+    const del = w.find('[data-test^="nb-page-"] [data-test="nb-delete-page"]')
+    await del.trigger('click')
+    await settle()
+
+    // @click.stop 生效：不会冒泡成「打开这篇笔记」
+    expect(router.push.mock.calls.length).toBe(before)
+  })
+})
