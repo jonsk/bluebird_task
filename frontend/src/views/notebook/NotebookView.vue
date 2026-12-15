@@ -686,7 +686,7 @@ watch(
   overflow: hidden;
 }
 
-/* 两栏：编辑器自适应在左、笔记列表 260px 在右（笔记本列表已移到左侧导航） */
+/* 两栏：编辑器自适应在左、笔记列表 280px 定宽在右（笔记本列表已移到左侧导航） */
 .nb-page {
   height: 100%;
   display: flex;
@@ -696,7 +696,13 @@ watch(
 }
 
 .nb-list {
-  flex: 0 0 260px;
+  /* 宽度固定：flex-basis 之外再锁 width 与 flex-shrink，
+     避免内容（长标题/长笔记本名）把它撑开或窗口变窄时被压扁。
+     280px ≈ 卡片内 260px 可用宽度：标题 + 日期 + 删除图标不至于互相挤。 */
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 280px;
+  max-width: 280px;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -711,6 +717,9 @@ watch(
   padding: 4px 10px 6px;
 }
 .nb-list__title {
+  flex: 1 1 auto;
+  /* flex 子项必须 min-width:0 才能真正收缩，否则长笔记本名会顶开定宽栏 */
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   color: var(--bb-text-secondary);
