@@ -50,6 +50,11 @@ const notebookState = reactive({
   loading: false,
   error: null as Error | null,
   loaded: true,
+  /** 当前选中的笔记本：地址不带 ID，选中状态放 store 由导航与页面共享。 */
+  activeBookId: null as number | null,
+  setActiveBook: vi.fn((id: number | null) => {
+    notebookState.activeBookId = id
+  }),
   refresh: vi.fn(() => Promise.resolve()),
   upsertLocal: vi.fn(),
   removeLocal: vi.fn(),
@@ -135,6 +140,7 @@ beforeEach(() => {
   router.push.mockClear()
   notebookState.notebooks = []
   notebookState.loaded = true
+  notebookState.activeBookId = null
   notebookState.refresh.mockClear()
   notebookState.upsertLocal.mockClear()
   createNotebook.mockReset()
@@ -225,11 +231,15 @@ describe('BbFilterRail · 笔记本分组（笔记模块的一级入口）', () 
     expect(w.text()).toContain('还没有笔记本')
   })
 
-  it('点击笔记本跳转到笔记页并带上 bookId 路径段', async () => {
+  it('点击笔记本写入选中的本并通知页面（不改地址）', async () => {
     notebookState.notebooks = [{ id: 11, name: '工作', sort: 0, pageCount: 2 }]
+    route.name = 'Notebook'
+    route.path = '/notebooks'
     const w = mountRail()
     await w.find('[data-test="nav-book-11"]').trigger('click')
-    expect(router.push).toHaveBeenCalledWith({ name: 'Notebook', params: { bookId: '11' } })
+    // 选中状态写进 store；地址固定 /notebooks，不再 push 带 ID 的路由
+    expect(notebookState.activeBookId).toBe(11)
+    expect(router.push).not.toHaveBeenCalled()
   })
 
   it('折叠状态持久化到 localStorage', async () => {
@@ -244,11 +254,11 @@ describe('BbFilterRail · 笔记本分组（笔记模块的一级入口）', () 
     expect((w2.find('.rail-books__list').element as HTMLElement).style.display).toBe('none')
   })
 
-  it('当前笔记本高亮（route.name=Notebook 且 params.bookId 匹配）', () => {
+  it('当前笔记本高亮（route.name=Notebook 且 store.activeBookId 匹配）', () => {
     notebookState.notebooks = [{ id: 11, name: '工作', sort: 0, pageCount: 1 }]
+    notebookState.activeBookId = 11
     route.name = 'Notebook'
-    route.path = '/notebooks/11'
-    route.params = { bookId: '11' }
+    route.path = '/notebooks'
     const w = mountRail()
     expect(w.find('[data-test="nav-book-11"]').classes()).toContain('is-active')
   })

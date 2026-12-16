@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/vue-3'
 
 const props = defineProps<{
-  editor: Editor
+  /** 可能为 null：useEditor 首帧 / 宿主 `:key` 重建时会短暂拿不到实例。 */
+  editor: Editor | null
   persistent?: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 
-const items = computed(() => props.editor.storage.tableOfContents?.content ?? [])
+/**
+ * 编辑器实例可能比本组件晚一步就绪（`useEditor` 是 shallowRef，首次渲染为 null；
+ * 宿主用 `:key` 重建编辑器时也会出现「新组件先挂载、editor 后赋值」）。
+ * 因此所有访问都必须判空，目录刷新改为 watch 而非 onMounted 一次性调用。
+ */
+const ready = computed(() => Boolean(props.editor))
+
+const items = computed(() => props.editor?.storage?.tableOfContents?.content ?? [])
 
 const listRef = ref<HTMLElement | null>(null)
 const activeId = computed<string | null>(() => items.value.find((i) => i.isActive)?.id ?? null)
@@ -30,11 +38,18 @@ watch(activeId, async (id) => {
   else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom
 })
 
-onMounted(() => {
-  props.editor.commands.updateTableOfContents()
-})
+// editor 就绪（或换实例）后再刷新一次目录；immediate 覆盖「挂载时已就绪」的常态。
+watch(
+  ready,
+  (ok) => {
+    props.editor?.commands.updateTableOfContents()
+    void ok
+  },
+  { immediate: true },
+)
 
 function jump(pos: number): void {
+  if (!props.editor) return
   props.editor.chain().focus().setTextSelection(pos + 1).run()
   const dom = props.editor.view.nodeDOM(pos)
   if (dom instanceof HTMLElement) dom.scrollIntoView({ behavior: 'smooth', block: 'center' })

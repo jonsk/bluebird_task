@@ -124,14 +124,12 @@ export const routes: RouteRecordRaw[] = [
       /**
        * 自由笔记：独立模块（不复用 note 表），无周期、仅自己可见。
        *
-       * 地址形态与 `/weekly-notes` 对齐：层级走**路径段**而不是 query。
-       *   /notebooks                          → 落到第一本、第一条
-       *   /notebooks/381942931820544          → 指定笔记本
-       *   /notebooks/381942931820544/381943011020800 → 笔记本 + 笔记
-       * 两个段都用 `\d+` 限定（雪花 ID 全是数字），因此不会和任何静态段冲突。
+       * 地址只到栏目级：`/notebooks`，**不携带任何 ID**。
+       * 与 `/notes`、`/weekly-notes` 风格一致，地址里不会出现雪花 ID 那种长串数字。
+       * 当前选中的笔记本与笔记只存在页面内存里，刷新后回到第一本、第一条。
        */
       {
-        path: 'notebooks/:bookId(\\d+)?/:pageId(\\d+)?',
+        path: 'notebooks',
         name: 'Notebook',
         component: () => import('@/views/notebook/NotebookView.vue'),
         meta: { module: 'note', title: '笔记', requiresAuth: true },

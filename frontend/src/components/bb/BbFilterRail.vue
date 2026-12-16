@@ -128,17 +128,22 @@ onMounted(() => {
   if (!notebookStore.loaded && !notebookStore.loading) void notebookStore.refresh()
 })
 
-/** 当前高亮：路由在笔记页且路径里的 bookId 与本条一致。 */
+/** 当前高亮：路由在笔记页且 store 里选中的本来条一致。 */
 function isActiveBook(id: number): boolean {
-  return currentName.value === 'Notebook' && Number(route.params.bookId) === id
+  return currentName.value === 'Notebook' && notebookStore.activeBookId === id
 }
 
-/** 点笔记本：切到笔记页并打开这一本（同页切换只改路径段，不重挂组件）。 */
+/**
+ * 点笔记本：切到笔记页并选中这一本。
+ *
+ * <p>地址固定为 `/notebooks`（不带 ID），所以选中状态写进 store 而不是 URL；
+ * 已在笔记页时只发导航信号，由页面 watch 后切本（不重新挂载）。
+ */
 function openBook(id: number): void {
   taskStore.setMenuFilter(null)
+  notebookStore.setActiveBook(id)
   notifyNavSelect('Notebook')
-  // 只带 bookId：切本时不带 pageId，避免沿用上一本的笔记 id
-  void router.push({ name: 'Notebook', params: { bookId: String(id) } })
+  if (currentName.value !== 'Notebook') void router.push({ name: 'Notebook' })
 }
 
 /** 新建笔记本：建完立刻出现在导航里，并直接跳进去。 */

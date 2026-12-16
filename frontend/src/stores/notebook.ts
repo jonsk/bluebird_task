@@ -19,6 +19,18 @@ export const useNotebookStore = defineStore('notebook', () => {
   /** 已成功加载过一次（用于区分「首屏骨架」与「真的没有笔记本」）。 */
   const loaded = ref(false)
 
+  /**
+   * 左侧导航当前选中的笔记本。
+   *
+   * <p>地址固定为 `/notebooks` 不带 ID，因此「选中哪一本」这一状态没有 URL 可放，
+   * 只能放在 store 里由导航栏与笔记页共享：导航栏点选时写入，笔记页 watch 后切本。
+   */
+  const activeBookId = ref<number | null>(null)
+
+  function setActiveBook(id: number | null): void {
+    activeBookId.value = id
+  }
+
   async function refresh(): Promise<void> {
     loading.value = true
     error.value = null
@@ -54,6 +66,8 @@ export const useNotebookStore = defineStore('notebook', () => {
     loading,
     error,
     loaded,
+    activeBookId,
+    setActiveBook,
     refresh,
     upsertLocal,
     removeLocal,

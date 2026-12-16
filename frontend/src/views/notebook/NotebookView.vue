@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, MoreFilled, Notebook as NotebookIcon, Plus, Search } from '@element-plus/icons-vue'
 import BbPageHeader from '@/components/bb/BbPageHeader.vue'
@@ -20,14 +20,18 @@ import {
 import { BizError, HttpError } from '@/api/http'
 import { useNotebookStore } from '@/stores/notebook'
 import { formatHeaderDate } from '@/utils/date'
+import { navSelect } from '@/composables/useNavReload'
 import type { NoteEditorEndpoints } from '@/components/note/NoteEditor.vue'
 import type { NotePageBrief, NotePageVO } from '@/types/notebook'
 
 /**
  * 自由笔记（NotebookView）。
  *
- * 布局 B：**列表常驻 + 编辑器在右**，三栏固定：
- *   笔记本 160px │ 笔记列表 260px │ 编辑器 flex:1
+ * 布局：**编辑器在左（自适应）+ 笔记列表在右（280px 定宽）**，
+ * 笔记本本身列在左侧导航（BbFilterRail）里。
+ *
+ * 地址固定为 `/notebooks`，**不带任何 ID**（与 /notes、/weekly-notes 一致）；
+ * 当前选中的笔记本与笔记只存内存/store，刷新后回到第一本第一条。
  *
  * 与工作日志的区别：无周期（不挂日历）、仅自己可见、按 updatedAt 排序。
  * 编辑器直接复用 `NoteEditor`，通过 `endpoints` 注入把 REST 调用换成本模块接口。
@@ -43,8 +47,9 @@ type EditorExpose = {
 }
 
 const route = useRoute()
-const router = useRouter()
 const store = useNotebookStore()
+/** 笔记本列表在导航栏里也叫 notebookStore，这里用 store 指代同一个实例。 */
+const notebookStore = store
 const title = computed(() => (route.meta.title as string) || '笔记')
 const headerDate = formatHeaderDate()
 
@@ -57,15 +62,12 @@ const activeBook = computed(
 )
 
 /**
- * 切到某本（**不含导航**）：加载列表，并在没有指定笔记时**默认打开第一条**。
+ * 切到某本：加载列表，并**默认打开第一条**。
  *
- * <p>选本动作由左侧导航的 URL 驱动，页面通过 watch(route.params.bookId) 响应，
- * 因此这里不再 `syncUrl()`，避免和导航形成双向写。
- *
- * <p>「默认第一条」只在 URL 没有 `?page=` 时生效：从搜索/收藏直接带 page 进来时
- * 必须尊重那个 page，否则会把用户要看的笔记顶掉。
+ * <p>选中状态只存在页面内存里（地址固定为 `/notebooks`，不带 ID），
+ * 因此这里不需要写 URL，刷新后统一回到第一本第一条。
  */
-async function openBook(id: number, opts: { keepPage?: boolean } = {}): Promise<void> {
+async function openBook(id: number): Promise<void> {
   if (activeBookId.value === id) return
   await saveCurrent()
   activeBookId.value = id
@@ -75,16 +77,10 @@ async function openBook(id: number, opts: { keepPage?: boolean } = {}): Promise<
   activePageId.value = null
   editing.value = null
   await loadPages()
-  if (opts.keepPage) return
   // 默认展示本内第一条：省掉「选本 → 再点一次列表」这一步
   const first = pages.value[0]
   if (first?.id != null) {
     await openPage(first.id)
-    // 把 pageId 写进路径，保证刷新/返回时仍停在这条
-    void router.replace({
-      name: 'Notebook',
-      params: { bookId: String(id), pageId: String(first.id) },
-    })
   }
 }
 
@@ -148,7 +144,6 @@ async function removeBook(): Promise<void> {
       await openBook(next)
     } else {
       activeBookId.value = null
-      syncUrl()
     }
     ElMessage.success('已删除笔记本')
   } catch (e) {
@@ -240,21 +235,13 @@ const pageEndpoints: NoteEditorEndpoints = {
   },
 }
 
-/** 用户点击列表卡片：改 URL（路径段），由 watch(route.params.pageId) 驱动加载。 */
+/** 用户点击列表卡片：直接打开（选中状态只在内存里，地址不带 ID）。 */
 function selectPage(id: number): void {
   if (activePageId.value === id) return
-  void router.push({
-    name: 'Notebook',
-    params: { bookId: String(activeBookId.value), pageId: String(id) },
-  })
+  void openPage(id)
 }
 
-/**
- * 打开某篇笔记（**只加载数据，不写 URL**）。
- *
- * <p>写 URL 由调用方负责：导航/点击列表会改路径段，`watch(route.params.pageId)`
- * 再驱动这里；若这里也写回 URL，就形成双向写（虽有幂等守卫不致命，但易混淆）。
- */
+/** 打开某篇笔记：加载详情并切换编辑器。 */
 async function openPage(id: number): Promise<void> {
   if (activePageId.value === id) return
   await saveCurrent()
@@ -280,18 +267,16 @@ async function createPage(): Promise<void> {
   activePageId.value = null
   // 用一个不自增的 key 强制重建「新建态」编辑器
   draftKey.value += 1
-  syncUrl()
 }
 
 const draftKey = ref(0)
 
-/** 编辑器保存回调：首次落库后拿到 id，同步到列表与 URL。 */
+/** 编辑器保存回调：首次落库后拿到 id，同步到列表。 */
 async function onEditorSaved(detail: { id?: number | null }, meta: { created: boolean }): Promise<void> {
   if (detail.id != null) {
     activePageId.value = Number(detail.id)
-    if (meta.created) {
-      if (activeBookId.value != null) store.bumpCount(activeBookId.value, 1)
-      syncUrl()
+    if (meta.created && activeBookId.value != null) {
+      store.bumpCount(activeBookId.value, 1)
     }
   }
   await loadPages()
@@ -341,7 +326,6 @@ async function removePageById(id: number): Promise<void> {
       activePageId.value = null
       editing.value = null
       draftKey.value = 0
-      syncUrl()
     }
     await loadPages()
     if (isCurrent) {
@@ -349,10 +333,6 @@ async function removePageById(id: number): Promise<void> {
       const first = pages.value[0]
       if (first?.id != null) {
         await openPage(first.id)
-        void router.replace({
-          name: 'Notebook',
-          params: { bookId: String(activeBookId.value), pageId: String(first.id) },
-        })
       }
     }
     ElMessage.success('已删除笔记')
@@ -396,29 +376,22 @@ async function runGlobalSearch(): Promise<void> {
 async function openSearchResult(item: NotePageBrief): Promise<void> {
   try {
     const detail = await getNotePage(item.id)
+    const bookId = Number(detail.notebookId)
     searching.value = false
-    await router.push({
-      name: 'Notebook',
-      query: { book: String(detail.notebookId), page: String(item.id) },
-    })
+    // 选中状态只在内存里：先切到所属笔记本，再打开该笔记
+    if (activeBookId.value !== bookId) {
+      activeBookId.value = bookId
+      pageNo.value = 1
+      keyword.value = ''
+      pages.value = []
+      pageTotal.value = 0
+      await loadPages()
+    }
+    editing.value = detail
+    activePageId.value = item.id
   } catch (e) {
     ElMessage.error(errorText(e, '打开笔记失败'))
   }
-}
-
-/* ==================== URL 同步 ==================== */
-
-/**
- * 与当前选中状态对齐 URL（路径段形态）。
- *
- * <p>`pageId` 为空时必须显式传空串：Vue Router 对路由 params 会**沿用上一次的值**，
- * 只省略字段的话 `/notebooks/12/345` 回不到 `/notebooks/12`。
- */
-function syncUrl(): void {
-  const params: Record<string, string> = {}
-  params.bookId = activeBookId.value != null ? String(activeBookId.value) : ''
-  params.pageId = activePageId.value != null ? String(activePageId.value) : ''
-  void router.replace({ name: 'Notebook', params })
 }
 
 /* ==================== 初始化 ==================== */
@@ -444,59 +417,34 @@ function formatUpdated(at?: string | null): string {
 watch(keyword, () => onKeywordChange())
 
 /**
- * 选中笔记本：URL 是唯一事实来源（左侧导航点选 → 改路径段 → 这里响应）。
+ * 首屏初始化：加载笔记本列表后默认落到第一本，并自动打开其中第一条。
  *
- * <p>`immediate` 同时承担首屏初始化：带了合法 `:bookId` 就用它，
- * 否则默认落到第一本（产品确认的默认行为）。
+ * <p>地址固定 `/notebooks` 不带 ID，所以选中状态完全靠内存；
+ * 刷新页面等同重新进入，回到第一本第一条（产品确认的行为）。
  */
-watch(
-  () => route.params.bookId,
-  async (raw) => {
-    if (!store.loaded) await store.refresh()
-    const fromUrl = typeof raw === 'string' && raw !== '' ? Number(raw) : null
-    const target =
-      fromUrl != null && store.notebooks.some((b) => b.id === fromUrl)
-        ? fromUrl
-        : (store.notebooks[0]?.id ?? null)
-    if (target == null) {
-      activeBookId.value = null
-      pages.value = []
-      pageTotal.value = 0
-      return
-    }
-    // 默认落到第一本时把路径补上，刷新/分享后能回到同一本
-    if (fromUrl !== target) {
-      void router.replace({
-        name: 'Notebook',
-        params: { bookId: String(target), pageId: (route.params.pageId as string) || '' },
-      })
-    }
-    // URL 带了 pageId（搜索直达 / 刷新恢复）就尊重它，不要用「第一条」顶掉
-    const pageFromUrl = route.params.pageId
-    const keepPage = typeof pageFromUrl === 'string' && pageFromUrl !== ''
-    await openBook(target, { keepPage })
-  },
-  { immediate: true },
-)
+onMounted(async () => {
+  if (!store.loaded) await store.refresh()
+  const first = store.notebooks[0]?.id ?? null
+  if (first == null) {
+    activeBookId.value = null
+    pages.value = []
+    pageTotal.value = 0
+    return
+  }
+  await openBook(first)
+})
 
-/** 选中笔记：同样由 URL 驱动（`:pageId`），刷新可回到同一篇。 */
-watch(
-  () => route.params.pageId,
-  async (raw) => {
-    const id = typeof raw === 'string' && raw !== '' ? Number(raw) : null
-    if (id == null) {
-      // 切本时导航会去掉 pageId，这里同步清空编辑区
-      if (activePageId.value != null) {
-        activePageId.value = null
-        editing.value = null
-      }
-      return
-    }
-    if (activePageId.value === id) return
-    await openPage(id)
-  },
-  { immediate: true },
-)
+/**
+ * 左侧导航点其它笔记本时页面不会重新挂载，靠导航信号驱动切本。
+ *
+ * <p>`BbFilterRail.openBook` 会 `notifyNavSelect('Notebook')`；这里读导航栏选中的
+ * 笔记本并切过去（导航栏同样只存内存，不回写地址）。
+ */
+watch(navSelect, (sig) => {
+  if (!sig || sig.name !== 'Notebook') return
+  const target = notebookStore.activeBookId
+  if (target != null && target !== activeBookId.value) void openBook(target)
+})
 </script>
 
 <template>
